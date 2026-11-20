@@ -159,6 +159,4 @@ Manual smoke checklist (outcomes recorded during testing on
 
 ## License
 
-Copyright (c) 2026 Krishi Konindala. All rights reserved. See
-[LICENSE](LICENSE) — this repository is not open-source; it is shared for
-course assessment and portfolio review only.
+Released under the [MIT License](LICENSE) — © 2026 Krishi Konindala.
