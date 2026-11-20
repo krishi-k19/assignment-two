@@ -13,10 +13,13 @@ export async function generateStaticParams() {
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;
-  const post = seededPosts.find(
-    (item) => item.slug === slug && item.isPublic
-  );
-  return { title: post ? post.title : "Blog" };
+  try {
+    const posts = await fetchPublicBlogPosts();
+    const post = posts.find((item) => item.slug === slug && item.isPublic);
+    return { title: post ? post.title : "Blog" };
+  } catch {
+    return { title: "Blog" };
+  }
 }
 
 async function BlogPostContent({ params }) {

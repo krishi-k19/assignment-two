@@ -2,17 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatDate } from "@/lib/formatDate";
-
-const inputClass =
-  "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-zinc-500 dark:border-zinc-700 dark:focus:border-zinc-400";
-const labelClass = "text-sm font-medium";
-const errorClass = "text-xs text-red-600 dark:text-red-400";
-const buttonClass =
-  "w-fit rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background transition-opacity disabled:opacity-50";
-const secondaryButtonClass =
-  "rounded-full border border-zinc-300 px-4 py-1.5 text-xs font-medium transition-colors hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800";
-const deleteButtonClass =
-  "rounded-full border border-red-300 px-4 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-50 disabled:opacity-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-950";
+import {
+  buttonClass,
+  dangerPanelClass,
+  deleteButtonClass,
+  fieldErrorClass,
+  formErrorClass,
+  inputClass,
+  labelClass,
+  secondaryButtonClass,
+} from "./ui";
 
 function badgeClass(isPublic) {
   return `rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -219,7 +218,7 @@ export default function BlogAdmin() {
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           Loading posts...
         </p>
-        {listError && <p className={errorClass}>{listError}</p>}
+        {listError && <p className={fieldErrorClass}>{listError}</p>}
       </div>
     );
   }
@@ -247,7 +246,7 @@ export default function BlogAdmin() {
             className={inputClass}
           />
           {fieldErrors.title && (
-            <p className={errorClass}>{fieldErrors.title}</p>
+            <p className={fieldErrorClass}>{fieldErrors.title}</p>
           )}
         </div>
         <div className="flex flex-col gap-1">
@@ -262,7 +261,7 @@ export default function BlogAdmin() {
             onChange={(event) => updateDraft("slug", event.target.value)}
             className={inputClass}
           />
-          {fieldErrors.slug && <p className={errorClass}>{fieldErrors.slug}</p>}
+          {fieldErrors.slug && <p className={fieldErrorClass}>{fieldErrors.slug}</p>}
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor="blog-excerpt" className={labelClass}>
@@ -276,7 +275,7 @@ export default function BlogAdmin() {
             className={inputClass}
           />
           {fieldErrors.excerpt && (
-            <p className={errorClass}>{fieldErrors.excerpt}</p>
+            <p className={fieldErrorClass}>{fieldErrors.excerpt}</p>
           )}
         </div>
         <div className="flex flex-col gap-1">
@@ -292,7 +291,7 @@ export default function BlogAdmin() {
             className={inputClass}
           />
           {fieldErrors.content && (
-            <p className={errorClass}>{fieldErrors.content}</p>
+            <p className={fieldErrorClass}>{fieldErrors.content}</p>
           )}
         </div>
         <div className="flex flex-col gap-1">
@@ -307,7 +306,7 @@ export default function BlogAdmin() {
             onChange={(event) => updateDraft("tags", event.target.value)}
             className={inputClass}
           />
-          {fieldErrors.tags && <p className={errorClass}>{fieldErrors.tags}</p>}
+          {fieldErrors.tags && <p className={fieldErrorClass}>{fieldErrors.tags}</p>}
         </div>
         <div className="flex items-center gap-2">
           <input
@@ -322,7 +321,7 @@ export default function BlogAdmin() {
           </label>
         </div>
         {formError && (
-          <p className="text-sm text-red-600 dark:text-red-400">{formError}</p>
+          <p className={formErrorClass}>{formError}</p>
         )}
         <div className="flex gap-3">
           <button
@@ -356,7 +355,7 @@ export default function BlogAdmin() {
         </button>
       </div>
       {listError && (
-        <div className="flex flex-col items-start gap-2 rounded-lg border border-red-300 bg-red-50 p-4 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+        <div className={dangerPanelClass}>
           <p>{listError}</p>
           <button
             type="button"
@@ -425,3 +424,4 @@ export default function BlogAdmin() {
     </div>
   );
 }
+

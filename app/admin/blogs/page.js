@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { isAuthorizedFromHeaders } from "@/lib/auth";
 import AdminGate from "@/components/AdminGate";
+import AdminNavLinks from "@/components/AdminNavLinks";
 import BlogAdmin from "@/components/BlogAdmin";
 
 export const metadata = {
@@ -31,6 +32,7 @@ export default function AdminBlogsPage() {
         <p className="text-zinc-600 dark:text-zinc-400">
           Create, edit, and publish posts for your blog.
         </p>
+        <AdminNavLinks activeHref="/admin/blogs" />
       </div>
       <Suspense fallback={<AdminFallback />}>
         <AdminContent />

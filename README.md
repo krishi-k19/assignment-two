@@ -156,3 +156,9 @@ Manual smoke checklist (outcomes recorded during testing on
    disappears from `/blogs` and its slug serves the not-found page.
 5. **Unknown slug** — visit `/blogs/does-not-exist` or
    `/projects/does-not-exist` → branded "Page not found" page, no crash.
+
+## License
+
+Copyright (c) 2026 Krishi Konindala. All rights reserved. See
+[LICENSE](LICENSE) — this repository is not open-source; it is shared for
+course assessment and portfolio review only.

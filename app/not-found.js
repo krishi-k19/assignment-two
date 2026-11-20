@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { buttonClass } from "@/components/ui";
 
 export const metadata = {
   title: "Page Not Found",
@@ -16,10 +17,7 @@ export default function NotFound() {
       <p className="max-w-sm text-zinc-600 dark:text-zinc-400">
         The page you are looking for does not exist or has moved.
       </p>
-      <Link
-        href="/"
-        className="mt-2 rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background transition-opacity hover:opacity-80"
-      >
+      <Link href="/" className={buttonClass}>
         Back to home
       </Link>
     </div>

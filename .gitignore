@@ -42,3 +42,6 @@ next-env.d.ts
 
 # atomic-write temp files
 *.tmp
+
+# guest credential registry (runtime-only, contains visitor credential hashes)
+/data/guests.json

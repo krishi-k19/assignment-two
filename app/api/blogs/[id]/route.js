@@ -1,5 +1,6 @@
 import { isAuthorized, unauthorizedResponse } from "@/lib/auth";
 import { serializeWrite } from "@/lib/jsonStore";
+import { isJsonObject } from "@/lib/httpBody";
 import {
   deleteBlogPost,
   updateBlogPost,
@@ -32,6 +33,12 @@ export async function PUT(request, { params }) {
   } catch {
     return Response.json(
       { error: "Request body must be valid JSON." },
+      { status: 400 }
+    );
+  }
+  if (!isJsonObject(body)) {
+    return Response.json(
+      { error: "Request body must be a JSON object." },
       { status: 400 }
     );
   }

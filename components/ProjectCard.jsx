@@ -1,12 +1,13 @@
 import Link from "next/link";
+import { clickableCardClass } from "./ui";
 
 export default function ProjectCard({ project }) {
   return (
     <Link
       href={`/projects/${project.slug}`}
-      className="group block rounded-xl border border-zinc-200 p-5 transition-colors hover:border-zinc-400 dark:border-zinc-800 dark:hover:border-zinc-600"
+      className={`${clickableCardClass} p-5`}
     >
-      <h2 className="text-lg font-semibold text-zinc-950 group-hover:underline dark:text-zinc-50">
+      <h2 className="text-lg font-semibold text-zinc-950 group-hover:text-emerald-600 group-hover:underline dark:text-zinc-50 dark:group-hover:text-emerald-400">
         {project.title}
       </h2>
       <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">

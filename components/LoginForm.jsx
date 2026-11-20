@@ -2,9 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-
-const inputClass =
-  "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-zinc-500 dark:border-zinc-700 dark:focus:border-zinc-400";
+import { buttonClass, formErrorClass, inputClass } from "./ui";
 
 export default function LoginForm() {
   const router = useRouter();
@@ -80,13 +78,11 @@ export default function LoginForm() {
           className={inputClass}
         />
       </div>
-      {formError && (
-        <p className="text-sm text-red-600 dark:text-red-400">{formError}</p>
-      )}
+      {formError && <p className={formErrorClass}>{formError}</p>}
       <button
         type="submit"
         disabled={status === "submitting"}
-        className="w-fit rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background transition-opacity disabled:opacity-50"
+        className={buttonClass}
       >
         {status === "submitting" ? "Signing in..." : "Sign in"}
       </button>

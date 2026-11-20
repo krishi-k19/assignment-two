@@ -18,13 +18,25 @@ export const metadata = {
     "Portfolio of Krishi Konindala: MS Business Analytics student at Santa Clara University interested in AI",
 };
 
+const themeInitScript = `(function () {
+  try {
+    var theme = localStorage.getItem("theme");
+    if (theme !== "light") {
+      document.documentElement.classList.add("dark");
+    }
+  } catch (error) {
+    document.documentElement.classList.add("dark");
+  }
+})();`;
+
 export default function RootLayout({ children }) {
   return (
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col">
+      <body className="flex min-h-full flex-col bg-background text-foreground">
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <NavBar />
         <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-10">
           {children}

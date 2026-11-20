@@ -1,0 +1,216 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { clearDraft, loadDraft, saveDraft } from "@/lib/draftStorage";
+
+const AUTOSAVE_DELAY_MS = 500;
+
+export function useDraftForm(draftKey, emptyValues) {
+  const emptyValuesRef = useRef(emptyValues);
+  const [fieldNames] = useState(() => Object.keys(emptyValues));
+  const [values, setValues] = useState(emptyValues);
+  const [savedAt, setSavedAt] = useState(null);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [clearFailed, setClearFailed] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [lastSaved, setLastSaved] = useState(emptyValues);
+  const timerRef = useRef(null);
+  const publishedRef = useRef(false);
+  const valuesRef = useRef(values);
+  const lastSavedJsonRef = useRef(JSON.stringify(emptyValues));
+  const failedClearJsonRef = useRef(null);
+
+  useEffect(() => {
+    valuesRef.current = values;
+  }, [values]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (publishedRef.current) {
+        setHydrated(true);
+        return;
+      }
+      const empty = emptyValuesRef.current;
+      const draft = loadDraft(draftKey);
+      if (draft) {
+        const next = { ...empty };
+        let hasContent = false;
+        for (const name of fieldNames) {
+          if (typeof draft[name] === "string") {
+            next[name] = draft[name];
+            if (draft[name].trim()) {
+              hasContent = true;
+            }
+          }
+        }
+        if (hasContent) {
+          setValues(next);
+          setLastSaved(next);
+          setRestored(true);
+          if (typeof draft.savedAt === "string") {
+            const parsed = new Date(draft.savedAt);
+            if (!Number.isNaN(parsed.getTime())) {
+              setSavedAt(parsed);
+            }
+          }
+        }
+      }
+      setHydrated(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [draftKey, fieldNames]);
+
+  const hasContent = fieldNames.some(
+    (name) => values[name] && values[name].trim()
+  );
+  const pending =
+    hydrated &&
+    hasContent &&
+    JSON.stringify(values) !== JSON.stringify(lastSaved);
+
+  const saveNow = useCallback(() => {
+    if (publishedRef.current) {
+      return;
+    }
+    const current = valuesRef.current;
+    const contentExists = fieldNames.some(
+      (name) => current[name] && current[name].trim()
+    );
+    if (!contentExists) {
+      const removed = clearDraft(draftKey);
+      setClearFailed(!removed);
+      lastSavedJsonRef.current = JSON.stringify(emptyValuesRef.current);
+      setLastSaved({ ...emptyValuesRef.current });
+      setSavedAt(null);
+      setSaveFailed(false);
+      return;
+    }
+    const json = JSON.stringify(current);
+    if (json === lastSavedJsonRef.current) {
+      return;
+    }
+    const ok = saveDraft(draftKey, {
+      ...current,
+      savedAt: new Date().toISOString(),
+    });
+    if (ok) {
+      lastSavedJsonRef.current = json;
+      setLastSaved(current);
+      setSavedAt(new Date());
+      setSaveFailed(false);
+    } else {
+      setSaveFailed(true);
+    }
+  }, [draftKey, fieldNames]);
+
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+    const timer = setTimeout(saveNow, AUTOSAVE_DELAY_MS);
+    timerRef.current = timer;
+    return () => clearTimeout(timer);
+  }, [values, hydrated, saveNow]);
+
+  useEffect(() => {
+    if (!hydrated) {
+      return;
+    }
+    const flush = () => {
+      saveNow();
+    };
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", flush);
+    };
+  }, [hydrated, saveNow]);
+
+  const setValue = useCallback((name, value) => {
+    if (publishedRef.current) {
+      publishedRef.current = false;
+    }
+    setValues((current) => ({ ...current, [name]: value }));
+  }, []);
+
+  const stopDraft = useCallback(
+    ({ resetForm }) => {
+      publishedRef.current = true;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+      const before = JSON.stringify(valuesRef.current);
+      const removed = clearDraft(draftKey);
+      if (removed) {
+        failedClearJsonRef.current = null;
+        lastSavedJsonRef.current = JSON.stringify(emptyValuesRef.current);
+        setLastSaved({ ...emptyValuesRef.current });
+        setValues({ ...emptyValuesRef.current });
+        setSavedAt(null);
+        setSaveFailed(false);
+        setRestored(false);
+        setClearFailed(false);
+      } else {
+        failedClearJsonRef.current = before;
+        setClearFailed(true);
+        publishedRef.current = false;
+      }
+      return removed;
+    },
+    [draftKey]
+  );
+
+  const discardDraft = useCallback(() => {
+    return stopDraft({ resetForm: false });
+  }, [stopDraft]);
+
+  const markPublished = useCallback(() => {
+    return stopDraft({ resetForm: true });
+  }, [stopDraft]);
+
+  const retryClearDraft = useCallback(() => {
+    const current = valuesRef.current;
+    const typedSince =
+      failedClearJsonRef.current !== null &&
+      JSON.stringify(current) !== failedClearJsonRef.current &&
+      fieldNames.some((name) => current[name] && current[name].trim());
+    if (
+      typedSince &&
+      !window.confirm(
+        "Retrying will delete the saved draft, including the newer text that was saved into it. Your typing stays in the form. Continue?"
+      )
+    ) {
+      return false;
+    }
+    const removed = clearDraft(draftKey);
+    setClearFailed(!removed);
+    if (removed) {
+      failedClearJsonRef.current = null;
+      setSavedAt(null);
+      setSaveFailed(false);
+    }
+    return removed;
+  }, [draftKey, fieldNames]);
+
+  return {
+    values,
+    setValue,
+    pending,
+    savedAt,
+    saveFailed,
+    clearFailed,
+    restored,
+    discardDraft,
+    markPublished,
+    retryClearDraft,
+  };
+}
+
+export function formatDraftTime(date) {
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}

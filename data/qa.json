@@ -1,0 +1,50 @@
+[
+  {
+    "id": 1,
+    "title": "How did you structure the inventory CLI's JSON storage?",
+    "details": "I saw the Product Inventory CLI project stores everything as JSON with validation. Did you keep the whole catalog in memory and rewrite the file on every change, or update records in place?",
+    "topic": "Python",
+    "ownerId": 0,
+    "authorName": "qa-curator",
+    "createdAt": "2026-11-08T10:00:00.000Z",
+    "updatedAt": "2026-11-08T10:00:00.000Z",
+    "answers": [
+      {
+        "id": 2,
+        "details": "The whole catalog is loaded into memory, mutated there, and then rewritten atomically — write to a temp file, then rename over the original. That way a crash mid-write can never leave a half-updated JSON file, and the two-decimal price rule is enforced on every save.",
+        "ownerId": 0,
+        "authorName": "qa-curator",
+        "createdAt": "2026-11-08T15:30:00.000Z",
+        "updatedAt": "2026-11-08T15:30:00.000Z"
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "title": "What stack would you pick for a first data dashboard?",
+    "details": "I have some pandas experience and want to show project results visually. Should I start with matplotlib, or jump straight to something web-based like a React dashboard?",
+    "topic": "Analytics",
+    "ownerId": 0,
+    "authorName": "qa-curator",
+    "createdAt": "2026-11-12T09:15:00.000Z",
+    "updatedAt": "2026-11-12T09:15:00.000Z",
+    "answers": [
+      {
+        "id": 4,
+        "details": "Start with whatever gets the insight in front of people fastest — for quick exploration that is matplotlib or Plotly, but if the dashboard itself is the deliverable, a small React/Next.js app reading from a JSON or SQL source teaches you more transferable skills.",
+        "ownerId": 0,
+        "authorName": "qa-curator",
+        "createdAt": "2026-11-12T18:45:00.000Z",
+        "updatedAt": "2026-11-12T18:45:00.000Z"
+      },
+      {
+        "id": 5,
+        "details": "Agreed on the web route — this portfolio's own admin pages are a good example of how little it takes to build a usable interface over JSON data once the endpoints are clean.",
+        "ownerId": 0,
+        "authorName": "qa-curator",
+        "createdAt": "2026-11-13T08:20:00.000Z",
+        "updatedAt": "2026-11-13T08:20:00.000Z"
+      }
+    ]
+  }
+]

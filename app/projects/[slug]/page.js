@@ -1,24 +1,36 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import projects from "@/data/projects.json";
+import { fetchProjects } from "@/lib/publicProjects";
+import seededProjects from "@/data/projects.json";
 
 export async function generateStaticParams() {
-  return projects.map((project) => ({ slug: project.slug }));
+  return seededProjects.map((project) => ({ slug: project.slug }));
 }
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;
-  const project = projects.find((item) => item.slug === slug);
-  if (!project) {
-    notFound();
+  try {
+    const projects = await fetchProjects();
+    const project = projects.find((item) => item.slug === slug);
+    return { title: project ? project.title : "Project" };
+  } catch {
+    return { title: "Project" };
   }
-  return { title: project.title };
 }
 
-export default async function ProjectPage({ params }) {
-  const { slug } = await params;
+async function ProjectDetail({ slug }) {
+  let projects;
+  try {
+    projects = await fetchProjects();
+  } catch {
+    return (
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        Could not load this project. Please try again later.
+      </p>
+    );
+  }
   const project = projects.find((item) => item.slug === slug);
-
   if (!project) {
     notFound();
   }
@@ -70,4 +82,23 @@ export default async function ProjectPage({ params }) {
       </Link>
     </article>
   );
+}
+
+export default function ProjectDetailPage({ params }) {
+  return (
+    <Suspense
+      fallback={
+        <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          Loading project...
+        </p>
+      }
+    >
+      <ProjectDetailLoader params={params} />
+    </Suspense>
+  );
+}
+
+async function ProjectDetailLoader({ params }) {
+  const { slug } = await params;
+  return <ProjectDetail slug={slug} />;
 }

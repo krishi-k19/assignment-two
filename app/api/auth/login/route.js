@@ -4,6 +4,7 @@ import {
   sessionCookieHeader,
   verifyCredentials,
 } from "@/lib/auth";
+import { isJsonObject } from "@/lib/httpBody";
 
 export async function POST(request) {
   let body;
@@ -12,6 +13,12 @@ export async function POST(request) {
   } catch {
     return Response.json(
       { error: "Request body must be valid JSON." },
+      { status: 400 }
+    );
+  }
+  if (!isJsonObject(body)) {
+    return Response.json(
+      { error: "Request body must be a JSON object." },
       { status: 400 }
     );
   }

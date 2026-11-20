@@ -1,9 +1,46 @@
-import projects from "@/data/projects.json";
+import { Suspense } from "react";
+import { fetchProjects } from "@/lib/publicProjects";
 import ProjectCard from "@/components/ProjectCard";
+import { dangerPanelClass } from "@/components/ui";
 
 export const metadata = {
   title: "My Projects",
 };
+
+async function ProjectList() {
+  let projects;
+  try {
+    projects = await fetchProjects();
+  } catch {
+    return (
+      <div className={dangerPanelClass}>
+        <p>Could not load projects. Please try again later.</p>
+      </div>
+    );
+  }
+  if (projects.length === 0) {
+    return (
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">
+        No projects yet. Check back soon.
+      </p>
+    );
+  }
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      {projects.map((project) => (
+        <ProjectCard key={project.slug} project={project} />
+      ))}
+    </div>
+  );
+}
+
+function ProjectListFallback() {
+  return (
+    <p className="text-sm text-zinc-600 dark:text-zinc-400">
+      Loading projects...
+    </p>
+  );
+}
 
 export default function ProjectsPage() {
   return (
@@ -14,11 +51,9 @@ export default function ProjectsPage() {
           A selection of projects I have built.
         </p>
       </div>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {projects.map((project) => (
-          <ProjectCard key={project.slug} project={project} />
-        ))}
-      </div>
+      <Suspense fallback={<ProjectListFallback />}>
+        <ProjectList />
+      </Suspense>
     </div>
   );
 }

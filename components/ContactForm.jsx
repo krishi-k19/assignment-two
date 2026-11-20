@@ -1,6 +1,13 @@
 "use client";
 
 import { useState } from "react";
+import {
+  buttonClass,
+  fieldErrorClass,
+  formErrorClass,
+  inputClass,
+  successPanelClass,
+} from "./ui";
 
 export default function ContactForm({ endpoint = "/api/contact" }) {
   const [status, setStatus] = useState("idle");
@@ -45,14 +52,11 @@ export default function ContactForm({ endpoint = "/api/contact" }) {
 
   if (status === "success") {
     return (
-      <p className="rounded-lg border border-green-300 bg-green-50 p-4 text-sm text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-300">
+      <p className={successPanelClass}>
         Thanks for reaching out! Your message has been received.
       </p>
     );
   }
-
-  const inputClass =
-    "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-zinc-500 dark:border-zinc-700 dark:focus:border-zinc-400";
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
@@ -62,7 +66,7 @@ export default function ContactForm({ endpoint = "/api/contact" }) {
         </label>
         <input id="name" name="name" type="text" required className={inputClass} />
         {fieldErrors.name && (
-          <p className="text-xs text-red-600 dark:text-red-400">{fieldErrors.name}</p>
+          <p className={fieldErrorClass}>{fieldErrors.name}</p>
         )}
       </div>
       <div className="flex flex-col gap-1">
@@ -71,7 +75,7 @@ export default function ContactForm({ endpoint = "/api/contact" }) {
         </label>
         <input id="email" name="email" type="email" required className={inputClass} />
         {fieldErrors.email && (
-          <p className="text-xs text-red-600 dark:text-red-400">{fieldErrors.email}</p>
+          <p className={fieldErrorClass}>{fieldErrors.email}</p>
         )}
       </div>
       <div className="flex flex-col gap-1">
@@ -86,19 +90,18 @@ export default function ContactForm({ endpoint = "/api/contact" }) {
           className={inputClass}
         />
         {fieldErrors.message && (
-          <p className="text-xs text-red-600 dark:text-red-400">{fieldErrors.message}</p>
+          <p className={fieldErrorClass}>{fieldErrors.message}</p>
         )}
       </div>
-      {formError && (
-        <p className="text-sm text-red-600 dark:text-red-400">{formError}</p>
-      )}
+      {formError && <p className={formErrorClass}>{formError}</p>}
       <button
         type="submit"
         disabled={status === "submitting"}
-        className="w-fit rounded-full bg-foreground px-5 py-2 text-sm font-medium text-background transition-opacity disabled:opacity-50"
+        className={buttonClass}
       >
         {status === "submitting" ? "Sending..." : "Send message"}
       </button>
     </form>
   );
 }
+

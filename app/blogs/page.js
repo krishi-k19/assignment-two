@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { fetchPublicBlogPosts } from "@/lib/publicPosts";
 import { formatDate } from "@/lib/formatDate";
+import { clickableCardClass } from "@/components/ui";
 
 export const metadata = {
   title: "Blog",
@@ -11,9 +12,9 @@ function BlogCard({ post }) {
   return (
     <Link
       href={`/blogs/${post.slug}`}
-      className="group flex flex-col gap-1 rounded-lg border border-zinc-200 p-5 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900"
+      className={`${clickableCardClass} gap-1 p-5`}
     >
-      <h2 className="text-lg font-semibold tracking-tight group-hover:underline">
+      <h2 className="text-lg font-semibold tracking-tight group-hover:text-emerald-600 group-hover:underline dark:group-hover:text-emerald-400">
         {post.title}
       </h2>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
