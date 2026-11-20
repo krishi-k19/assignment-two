@@ -45,3 +45,4 @@ next-env.d.ts
 
 # guest credential registry (runtime-only, contains visitor credential hashes)
 /data/guests.json
+prompt log.txt
