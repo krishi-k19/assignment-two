@@ -576,6 +576,24 @@ async function main() {
   });
   check("invalid contact -> 400", badContact.status === 400 && Boolean(badContact.json?.errors?.email));
 
+  const publicPostAlt = await call("/api/contacts", {
+    method: "POST",
+    body: { name: "Smoke Visitor Alt", email: "smoke-alt@example.com", message: "Created via /api/contacts." },
+  });
+  check("public form POST /api/contacts -> 201", publicPostAlt.status === 201, JSON.stringify(publicPostAlt.json));
+  const badContactAlt = await call("/api/contacts", {
+    method: "POST",
+    body: { name: "  ", email: "noatsign", message: "   " },
+  });
+  check(
+    "invalid /api/contacts -> 400 with field errors",
+    badContactAlt.status === 400 &&
+      Boolean(badContactAlt.json?.errors?.name) &&
+      Boolean(badContactAlt.json?.errors?.email) &&
+      Boolean(badContactAlt.json?.errors?.message),
+    JSON.stringify(badContactAlt.json)
+  );
+
   const contactsForAdmin = hasAdmin
     ? await call("/api/contacts", { adminBasic: true })
     : null;

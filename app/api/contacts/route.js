@@ -1,5 +1,8 @@
 import { isAuthorized, unauthorizedResponse } from "@/lib/auth";
+import { handleContactPost } from "@/lib/contactRoute";
 import { listContactSubmissions } from "@/lib/contactStore";
+
+export const POST = handleContactPost;
 
 export async function GET(request) {
   if (!isAuthorized(request)) {

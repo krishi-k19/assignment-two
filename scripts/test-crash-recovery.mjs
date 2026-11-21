@@ -2,7 +2,7 @@ import { createHmac } from "crypto";
 import fs from "fs";
 import { execSync } from "child_process";
 
-const BASE = "http://localhost:3100";
+const BASE = process.env.SMOKE_BASE ?? "http://localhost:3100";
 const QA = "data/qa.json";
 const GUESTS = "data/guests.json";
 const PROJECTS = "data/projects.json";
