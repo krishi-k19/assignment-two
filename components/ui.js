@@ -19,7 +19,7 @@ const cardClass =
   "rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950";
 
 const clickableCardClass =
-  "group block rounded-xl border border-zinc-200 bg-white transition-all duration-200 ease-out hover:scale-[1.02] hover:border-emerald-500/60 hover:shadow-[0_0_20px_rgba(16,185,129,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 motion-reduce:hover:scale-100 dark:border-zinc-800 dark:bg-zinc-950";
+  "group block rounded-xl border border-zinc-200 bg-white transition-all duration-200 ease-out hover:scale-[1.03] hover:border-emerald-500/60 hover:shadow-[0_0_20px_rgba(16,185,129,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 dark:border-zinc-800 dark:bg-zinc-950";
 
 const successPanelClass =
   "rounded-lg border border-green-300 bg-green-50 p-4 text-sm text-green-800 dark:border-green-800 dark:bg-green-950 dark:text-green-300";
