@@ -179,7 +179,7 @@ export function useDraftForm(draftKey, emptyValues) {
     if (
       typedSince &&
       !window.confirm(
-        "Retrying will delete the saved draft, including the newer text that was saved into it. Your typing stays in the form. Continue?"
+        "Retrying will replace the old saved draft with your latest text. Continue?"
       )
     ) {
       return false;
@@ -188,8 +188,24 @@ export function useDraftForm(draftKey, emptyValues) {
     setClearFailed(!removed);
     if (removed) {
       failedClearJsonRef.current = null;
-      setSavedAt(null);
       setSaveFailed(false);
+      if (typedSince) {
+        const ok = saveDraft(draftKey, {
+          ...current,
+          savedAt: new Date().toISOString(),
+        });
+        if (ok) {
+          lastSavedJsonRef.current = JSON.stringify(current);
+          setLastSaved(current);
+          setSavedAt(new Date());
+        } else {
+          setSaveFailed(true);
+        }
+      } else {
+        lastSavedJsonRef.current = JSON.stringify(emptyValuesRef.current);
+        setLastSaved({ ...emptyValuesRef.current });
+        setSavedAt(null);
+      }
     }
     return removed;
   }, [draftKey, fieldNames]);
