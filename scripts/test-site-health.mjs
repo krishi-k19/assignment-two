@@ -92,6 +92,11 @@ const routes = [
   const code = q.json?.recoveryCode;
   const questionId = q.json?.id;
   check("new guest question -> 201 + code", q.status === 201 && /^[2-9A-HJKMNPQRSTUVWXYZ]{5}(-[2-9A-HJKMNPQRSTUVWXYZ]{3,5}){2,3}$/.test(code ?? ""), JSON.stringify(q.json));
+  check(
+    "question carries a REAL authorName (not empty/null)",
+    typeof q.json?.viewer?.guestName === "string" && q.json.viewer.guestName.length > 0,
+    JSON.stringify(q.json?.viewer)
+  );
 
   const reclaimWrong = await call("/api/qa/reclaim", "POST", { code: "22222-22222-22222-22222" });
   check("wrong recovery code -> 401, no cookie", reclaimWrong.status === 401 && !reclaimWrong.headers.get("set-cookie")?.includes("qa_guest="));
@@ -102,10 +107,18 @@ const routes = [
 
   const answer = await call("/api/answers", "POST", { questionId, details: "Posted after reclaiming my identity." }, { cookie: `qa_guest=${reclaimedCookie}` });
   check("reclaimed guest can post (access kept)", answer.status === 201, JSON.stringify(answer.json));
+  // Check the identity the way screens actually render it: fetch the
+  // answers API and compare the stored answer's authorName — non-empty
+  // and equal to the question's author.
+  const answersGet = await call(`/api/answers?questionId=${questionId}`, "GET");
+  const myAnswer = answersGet.json?.answers?.find((a) => a.id === answer.json?.id);
   check(
-    "reclaimed post keeps original identity",
-    answer.json?.authorName === q.json?.authorName,
-    `${answer.json?.authorName} vs ${q.json?.authorName}`
+    "reclaimed post keeps original identity (non-empty and equal)",
+    Boolean(myAnswer) &&
+      typeof myAnswer.authorName === "string" &&
+      myAnswer.authorName.length > 0 &&
+      myAnswer.authorName === q.json?.viewer?.guestName,
+    `answer authorName ${JSON.stringify(myAnswer?.authorName)} vs question author ${JSON.stringify(q.json?.viewer?.guestName)}`
   );
 
   console.log("--- database-backed error handling ---");

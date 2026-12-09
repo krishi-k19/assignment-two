@@ -125,7 +125,7 @@ one-time import source and are **never baked into the image** (see
 |---|---|
 | `/` | Home — hero, intro, CTA buttons to Projects and Contact ([app/page.js](app/page.js)) |
 | `/about-me` | Bio, skills, experience ([app/about-me/page.js](app/about-me/page.js)) |
-| `/projects` | Cards for every project in `data/projects.json` ([app/projects/page.js](app/projects/page.js)) |
+| `/projects` | Cards for every project in the database ([app/projects/page.js](app/projects/page.js)) |
 | `/projects/[slug]` | Project detail; e.g. `/projects/product-inventory-cli`, `/projects/vulrank`, `/projects/cyclone-cnn` ([app/projects/%5Bslug%5D/page.js](app/projects/%5Bslug%5D/page.js)) |
 | `/contact-me` | Contact form that posts to `/api/contacts` ([app/contact-me/page.js](app/contact-me/page.js)) |
 | `/contact-me-server-form` | Original graded contact form that posts to `/api/contact` ([app/contact-me-server-form/page.js](app/contact-me-server-form/page.js)) |
@@ -146,8 +146,8 @@ UI (Next.js partial prerendering behavior under `cacheComponents`).
 - `/contact-me-server-form` renders the same component with the default
   `endpoint="/api/contact"`.
 - Both routes delegate to one handler ([lib/contactRoute.js](lib/contactRoute.js))
-  and append to the **same file**, [`data/contact-submissions.json`](data/contact-submissions.json),
-  with ids assigned as max-existing + 1.
+  and insert into the **same `ContactSubmission` table**, with ids assigned
+  by the Postgres sequence (only committed inserts consume an id).
 - Validation ([lib/contactStore.js](lib/contactStore.js)), currently
   implemented:
   - **Name / message** — must be strings; rejected only when blank after
@@ -162,61 +162,62 @@ UI (Next.js partial prerendering behavior under `cacheComponents`).
     of being coerced.
 - Field errors return `400 { "errors": { field: message } }` and render
   inline under each input; a valid submit returns `201` and shows the
-  success panel. A rejected or failed request leaves the JSON file
-  byte-identical (verified by hash before/after in testing).
-- Writes are serialized through a module-level promise queue and saved with
-  an atomic temp-file + rename ([lib/jsonStore.js](lib/jsonStore.js));
-  15 concurrent submissions produced 15× `201` with contiguous unique ids.
+  success panel. A rejected or failed request leaves the table unchanged
+  (no row, no consumed id — verified by row counts in `test-db-flows.mjs`).
+- Concurrent submissions are safe at the database level: Postgres sequences
+  hand out unique ids atomically.
 
 ## Blog flow
 
 - The admin panel ([components/BlogAdmin.jsx](components/BlogAdmin.jsx)) is
-  a client component that talks to the JSON API:
+  a client component that talks to the API:
   `POST /api/blogs` (create), `PUT /api/blogs/[id]` (edit / visibility),
   `DELETE /api/blogs/[id]` (remove), `GET /api/blogs` (list).
 - Every write requires auth (session cookie or Basic Auth); unauthenticated
-  writes get `401`.
+  writes get `401` and leave the `BlogPost` table unchanged.
 - Validation ([lib/blogStore.js](lib/blogStore.js)): `title` and `content`
   are required strings; `slug`, `excerpt`, and `tags` are optional
   (tags must be an array of strings, max 10); `isPublic` must be a boolean
   (or `"true"`/`"false"`), defaulting to public. Invalid input returns
-  `400` field errors and the file is left byte-identical.
+  `400` field errors and inserts nothing.
 - **Slugs** are generated from the title (lowercase, hyphenated, trimmed to
   80 chars) and de-duplicated with a numeric suffix — creating a second
-  "Runtime Rendered Post" yields `runtime-rendered-post-2`. A slug only
-  changes if you explicitly edit it.
-- Each post is saved to [`data/blog-posts.json`](data/blog-posts.json) as
-  `{ id, slug, title, excerpt, content, tags, isPublic, createdAt,
-  updatedAt }` using the same queue + atomic-write pattern.
+  "Runtime Rendered Post" yields `runtime-rendered-post-2`. The `slug`
+  column has a unique index; concurrent same-slug creates retry with the
+  next suffix, so duplicates are impossible. A slug only changes if you
+  explicitly edit it.
+- Each post is stored in the `BlogPost` table as `{ id, slug, title,
+  excerpt, content, tags, isPublic, createdAt, updatedAt }`.
 - **Visibility**: anonymous `GET /api/blogs` returns only `isPublic: true`
   posts (newest first); an authorized request returns all. `/blogs` renders
   cards from the public list, and `/blogs/[slug]` streams the post's
   content — private and unknown slugs serve the not-found UI. Posts created
-  at runtime are picked up by the dynamic route without a rebuild; slugs
-  present in the data file at build time are additionally prerendered via
-  `generateStaticParams`.
+  at runtime are picked up by the dynamic route without a rebuild (slugs
+  resolve on demand; the image build needs no database).
 
 ## Verification and development notes
 
-- [`TEST-MATRIX.md`](TEST-MATRIX.md) — full QA acceptance matrix (sections
-  A–I) covering every page, the contact endpoints, auth, blog CRUD, and
-  public visibility, with curl commands and expected statuses.
+- [`TEST-MATRIX.md`](TEST-MATRIX.md) — full QA acceptance matrix
+  (sections A–P) covering every page, the API contracts, auth, guest
+  ownership, the database/container lifecycle, with expected statuses.
+- Automated suites: `scripts/test-db-flows.mjs` (row-count invariants,
+  concurrency, ownership, cascade, reclaim) and
+  `scripts/test-site-health.mjs` (routes, theme, contact sends, recovery
+  flow) — run against a server on any free port via `TEST_BASE`/`SITE_BASE`.
 - [`PROMPT-LOG.md`](PROMPT-LOG.md) — chronological log of the prompts used
   to build the project.
 - [`AGENTS.md`](AGENTS.md) — architecture notes and hard constraints for
-  coding agents (queue location, `cacheComponents` gotchas, secret
-  handling).
+  coding agents (Prisma singleton, transaction retry, `cacheComponents`
+  gotchas, secret handling).
 
-Manual smoke checklist (outcomes recorded during testing on
-`http://localhost:3000`):
+Manual smoke checklist (run after `db:reset` + `db:import-json`):
 
 1. **Valid contact submission** — fill Name, clean email
    (`ada@example.com`), and Message `Hi` on `/contact-me` → success panel
-   shows; a record lands in `data/contact-submissions.json` (observed:
-   `201 {"ok":true,"id":4}`, stored message `"Hi"`).
+   shows; a row lands in `ContactSubmission`.
 2. **Invalid contact submission** — submit a padded email
    (`"  ada@example.com  "`) or a blank name/message → red inline field
-   error, **no** record added (file hash verified byte-identical before/after).
+   error, **no** row added and no id consumed.
 3. **Publish and open a post** — in `/admin/blogs`, create a post (slug
    auto-generated), then open `/blogs/<slug>` — the post renders without a
    rebuild; the post also appears in the `/blogs` list.
@@ -224,6 +225,8 @@ Manual smoke checklist (outcomes recorded during testing on
    disappears from `/blogs` and its slug serves the not-found page.
 5. **Unknown slug** — visit `/blogs/does-not-exist` or
    `/projects/does-not-exist` → branded "Page not found" page, no crash.
+6. **Durability** — `docker compose down` then `up -d` → every record is
+   still there (named volume `pgdata`).
 
 ## License
 

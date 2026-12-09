@@ -8,6 +8,9 @@
 //   A Q&A row referencing a guest that is absent from guests.json FAILS
 //   the whole import loudly (except ownerId 0, the site curator) —
 //   ownership is never silently reassigned to a fabricated guest.
+//   Every answer must reference a question that exists in the import set
+//   or the database, and its ownerId must resolve to a real guest — no
+//   post or answer can ever land on the wrong person or question.
 // - Preserves ids/URLs: rows insert with their original ids, then every
 //   id sequence is bumped with setval so later inserts cannot collide.
 // - Insert-if-absent: reruns skip rows that already exist, so admin edits
@@ -15,6 +18,8 @@
 //   taken by a different row) are skipped with a warning, never merged.
 // - Atomic: the entire import (guests, content, sequence bumps) runs in
 //   ONE database transaction — either everything imports or nothing does.
+// - --dry-run performs the FULL validation and conflict checks but writes
+//   NOTHING (no create, no update, no sequence bump).
 //
 // Usage:
 //   node scripts/import-json-to-db.mjs [--dry-run] [--dir <path>]
@@ -81,7 +86,6 @@ function prepareGuests(rawGuests) {
 function prepareQuestions(rawQuestions) {
   const questions = [];
   const answers = [];
-  const referencedOwners = [];
   for (const question of rawQuestions) {
     const qId = Number(question.id);
     const qOwner = Number(question[GUEST_ID_FIELD]);
@@ -103,7 +107,6 @@ function prepareQuestions(rawQuestions) {
       createdAt,
       updatedAt: parseDate(question.updatedAt, createdAt),
     });
-    referencedOwners.push(qOwner);
     for (const answer of question.answers ?? []) {
       const aId = Number(answer.id);
       const aOwner = Number(answer[GUEST_ID_FIELD]);
@@ -119,15 +122,14 @@ function prepareQuestions(rawQuestions) {
       answers.push({
         id: aId,
         details: String(answer.details ?? ""),
-        questionId: qId,
+        questionId: qId, // always the question it is nested under in qa.json
         [GUEST_ID_FIELD]: aOwner,
         createdAt: aCreatedAt,
         updatedAt: parseDate(answer.updatedAt, aCreatedAt),
       });
-      referencedOwners.push(aOwner);
     }
   }
-  return { questions, answers, referencedOwners };
+  return { questions, answers };
 }
 
 function prepareContentRows(rows, label, { withDates = false } = {}) {
@@ -152,55 +154,79 @@ function prepareContentRows(rows, label, { withDates = false } = {}) {
   return prepared;
 }
 
-async function report(name, counts, warnings) {
-  console.log(
-    `${name}: ${counts.inserted} to insert, ${counts.skipped} already present${
-      warnings.length ? `, ${warnings.length} warning(s)` : ""
-    }`
-  );
-  for (const warning of warnings) {
-    console.log(`  ! ${warning}`);
-  }
-}
-
 async function main() {
-  console.log(`Importing from: ${dataDir}${dryRun ? " (dry run — read-only checks)" : ""}`);
+  console.log(`Importing from: ${dataDir}${dryRun ? " (dry run — read-only validation)" : ""}`);
 
   // Parse and validate EVERYTHING before touching the database, so a bad
   // file fails before any row is written.
   const guests = prepareGuests(readJson("guests.json"));
-  const { questions, answers, referencedOwners } = prepareQuestions(readJson("qa.json"));
+  const { questions, answers } = prepareQuestions(readJson("qa.json"));
   const projects = prepareContentRows(readJson("projects.json"), "Project");
   const posts = prepareContentRows(readJson("blog-posts.json"), "BlogPost");
   const contacts = prepareContentRows(readJson("contact-submissions.json"), "Contact", {
     withDates: true,
   });
 
-  const missingOwners = [...new Set(referencedOwners)].filter(
-    (ownerId) => ownerId !== 0 && !guests.some((guest) => guest.id === ownerId)
-  );
-  if (missingOwners.length > 0) {
-    // ownerId 0 (qa-curator) is auto-created; any other missing guest would
-    // silently change who owns the posts — abort instead.
-    throw new Error(
-      `qa.json references guest ${GUEST_ID_FIELD}s missing from guests.json: ${missingOwners.join(", ")}. ` +
-        "Import aborted — fix guests.json or the ownership would be fabricated."
-    );
-  }
-
-  const summary = { counts: {}, warnings: [] };
+  const guestIds = new Set(guests.map((guest) => guest.id));
+  const questionIds = new Set(questions.map((question) => question.id));
+  const warnings = [];
+  const counts = {};
   for (const label of ["Guest", "Question", "Answer", "Project", "BlogPost", "Contact"]) {
-    summary.counts[label] = { inserted: 0, skipped: 0 };
+    counts[label] = { inserted: 0, skipped: 0 };
   }
 
   const runImport = async (db) => {
-    // 1. Guests first (identity anchors). ownerId is the PK: skip-if-exists
-    //    keeps the existing guest; a guestName taken by a DIFFERENT guest is
-    //    a naming conflict — the import is renamed (identity = ownerId), so
-    //    ownership can never drift onto someone else.
+    // ---- Ownership pre-validation (runs before ANY write, both modes) ----
+    // Every ownerId on a question/answer must resolve to a guest that is
+    // either in this import or already in the database (a previous run's
+    // import or the curator). Otherwise the import fails — ownership is
+    // never silently reassigned to a fabricated guest.
+    const ownerIds = [
+      ...new Set(
+        [...questions, ...answers].map((row) => row[GUEST_ID_FIELD])
+      ),
+    ];
+    const missingOwners = [];
+    for (const ownerId of ownerIds) {
+      if (ownerId === 0 || guestIds.has(ownerId)) {
+        continue;
+      }
+      if (await db.guest.findUnique({ where: { [GUEST_ID_FIELD]: ownerId } })) {
+        continue;
+      }
+      missingOwners.push(ownerId);
+    }
+    if (missingOwners.length > 0) {
+      throw new Error(
+        `qa.json references guest ${GUEST_ID_FIELD}s that are neither in guests.json nor in the database: ${missingOwners.join(", ")}. ` +
+          "Import aborted — fix the data instead of guessing who owns these posts."
+      );
+    }
+
+    // Every answer must attach to a question that exists in this import or
+    // the database — an answer can never be orphaned onto a wrong question.
+    const missingQuestions = [];
+    for (const answer of answers) {
+      if (questionIds.has(answer.questionId)) {
+        continue;
+      }
+      const existing = await db.question.findUnique({
+        where: { id: answer.questionId },
+      });
+      if (!existing && !missingQuestions.includes(answer.questionId)) {
+        missingQuestions.push(answer.questionId);
+      }
+    }
+    if (missingQuestions.length > 0) {
+      throw new Error(
+        `qa.json has answers referencing question ids that are neither in qa.json nor in the database: ${missingQuestions.join(", ")}. Import aborted.`
+      );
+    }
+
+    // ---- 1. Guests first (identity anchors) ----
     for (const guest of guests) {
       if (await db.guest.findUnique({ where: { [GUEST_ID_FIELD]: guest.id } })) {
-        summary.counts.Guest.skipped += 1;
+        counts.Guest.skipped += 1;
         continue;
       }
       let guestName = guest.guestName;
@@ -210,11 +236,17 @@ async function main() {
         if (!clashing || clashing[GUEST_ID_FIELD] === guest.id) {
           break;
         }
+        // Name taken by a DIFFERENT guest: rename the import (identity =
+        // ownerId; the name is cosmetic). Never merge the two guests.
         suffix += 1;
         guestName = `${guest.guestName}-imported-${suffix}`;
-        summary.warnings.push(
+        warnings.push(
           `Guest ${guest.id} renamed to "${guestName}" (name taken by guest ${clashing[GUEST_ID_FIELD]})`
         );
+      }
+      if (dryRun) {
+        counts.Guest.inserted += 1;
+        continue;
       }
       await db.guest.create({
         data: {
@@ -224,10 +256,10 @@ async function main() {
           createdAt: guest.createdAt,
         },
       });
-      summary.counts.Guest.inserted += 1;
+      counts.Guest.inserted += 1;
     }
 
-    // 2. The curator (ownerId 0) anchors seed/curated Q&A content.
+    // ---- 2. The curator (ownerId 0) anchors seed/curated Q&A content ----
     if (!(await db.guest.findUnique({ where: { [GUEST_ID_FIELD]: 0 } }))) {
       let curatorName = "qa-curator";
       let suffix = 0;
@@ -239,32 +271,43 @@ async function main() {
         suffix += 1;
         curatorName = `qa-curator-imported-${suffix}`;
       }
-      await db.guest.create({
-        data: { [GUEST_ID_FIELD]: 0, guestName: curatorName, credentialHashes: [] },
-      });
-      summary.counts.Guest.inserted += 1;
+      if (!dryRun) {
+        await db.guest.create({
+          data: { [GUEST_ID_FIELD]: 0, guestName: curatorName, credentialHashes: [] },
+        });
+      }
+      counts.Guest.inserted += 1;
     }
 
-    // 3. Q&A: questions then their answers, ids preserved.
+    // ---- 3. Q&A: questions then their answers, ids preserved ----
     for (const question of questions) {
-      if (await db.question.findUnique({ where: { id: question.id } })) {
-        summary.counts.Question.skipped += 1;
+      const existing = await db.question.findUnique({ where: { id: question.id } });
+      if (existing) {
+        counts.Question.skipped += 1;
+        if (existing.title !== question.title) {
+          warnings.push(
+            `Question ${question.id} skipped: database title differs from the import ("${existing.title}" vs "${question.title}") — keeping the database (admin edits win).`
+          );
+        }
         continue;
       }
-      await db.question.create({ data: question });
-      summary.counts.Question.inserted += 1;
+      if (!dryRun) {
+        await db.question.create({ data: question });
+      }
+      counts.Question.inserted += 1;
     }
     for (const answer of answers) {
       if (await db.answer.findUnique({ where: { id: answer.id } })) {
-        summary.counts.Answer.skipped += 1;
+        counts.Answer.skipped += 1;
         continue;
       }
-      await db.answer.create({ data: answer });
-      summary.counts.Answer.inserted += 1;
+      if (!dryRun) {
+        await db.answer.create({ data: answer });
+      }
+      counts.Answer.inserted += 1;
     }
 
-    // 4. Slug-keyed content and contacts: id-exists skips; a slug held by a
-    //    different row is a conflict — skip with a warning, never overwrite.
+    // ---- 4. Slug-keyed content and contacts ----
     for (const [rows, model, label] of [
       [projects, "project", "Project"],
       [posts, "blogPost", "BlogPost"],
@@ -272,42 +315,54 @@ async function main() {
     ]) {
       for (const row of rows) {
         if (await db[model].findUnique({ where: { id: row.id } })) {
-          summary.counts[label].skipped += 1;
+          counts[label].skipped += 1;
           continue;
         }
         if (row.slug && (await db[model].findUnique({ where: { slug: row.slug } }))) {
-          summary.warnings.push(
+          warnings.push(
             `${label} ${row.id} skipped: slug "${row.slug}" already belongs to a different row`
           );
           continue;
         }
-        await db[model].create({ data: row });
-        summary.counts[label].inserted += 1;
+        if (!dryRun) {
+          await db[model].create({ data: row });
+        }
+        counts[label].inserted += 1;
       }
     }
 
-    // 5. Bump every id sequence past the imported ids so future inserts
-    //    (autoincrement) can never collide with imported rows.
-    //    (Guest's PK is ownerId, not id.)
-    for (const table of ["Guest", "Question", "Answer", "Project", "BlogPost", "ContactSubmission"]) {
-      const idColumn = table === "Guest" ? "ownerId" : "id";
-      await db.$executeRawUnsafe(
-        `SELECT setval(pg_get_serial_sequence('"${table}"', '${idColumn}'), GREATEST((SELECT COALESCE(MAX("${idColumn}"), 0) FROM "${table}"), 1))`
-      );
+    // ---- 5. Bump every id sequence past the imported ids ----
+    if (!dryRun) {
+      for (const table of ["Guest", "Question", "Answer", "Project", "BlogPost", "ContactSubmission"]) {
+        const idColumn = table === "Guest" ? "ownerId" : "id";
+        await db.$executeRawUnsafe(
+          `SELECT setval(pg_get_serial_sequence('"${table}"', '${idColumn}'), GREATEST((SELECT COALESCE(MAX("${idColumn}"), 0) FROM "${table}"), 1))`
+        );
+      }
     }
-    return summary;
   };
 
+  // Dry-run executes the same validation and conflict checks read-only
+  // against the live DB; the real run wraps everything in ONE transaction.
   if (dryRun) {
-    // Read-only conflict checks against the live DB; no writes.
     await runImport(prisma);
   } else {
-    await prisma.$transaction(runImport);
+    await prisma.$transaction((tx) => runImport(tx));
   }
 
-  console.log(dryRun ? "Dry run complete — nothing was written." : "Import complete.");
-  for (const [label, counts] of Object.entries(summary.counts)) {
-    console.log(`  ${label}: ${counts.inserted} inserted, ${counts.skipped} skipped`);
+  console.log(
+    dryRun
+      ? "Dry run complete — nothing was written."
+      : "Import complete."
+  );
+  for (const [label, c] of Object.entries(counts)) {
+    console.log(`  ${label}: ${c.inserted} inserted, ${c.skipped} skipped`);
+  }
+  if (warnings.length > 0) {
+    console.log("Warnings:");
+    for (const warning of warnings) {
+      console.log(`  ! ${warning}`);
+    }
   }
 }
 

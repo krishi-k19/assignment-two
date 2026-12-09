@@ -291,16 +291,41 @@ async function main() {
     const missing = await call("/api/answers", "POST", { questionId: 999999, details: "ghost" });
     check("answer on unknown question -> 404 + no guest burned", missing.status === 404 && (await prisma.guest.count()) === guestCountBefore + FIRST_POSTS, String(missing.status));
 
-    console.log("--- recovery flow ---");
+    console.log("--- recovery flow (with ownership proof) ---");
     const reclaimWrong = await call("/api/qa/reclaim", "POST", { code: "22222-22222-22222-22222" });
     check("wrong recovery code -> 401, no cookie", reclaimWrong.status === 401 && !reclaimWrong.setCookie?.includes("qa_guest="), String(reclaimWrong.status));
     const reclaim = await call("/api/qa/reclaim", "POST", { code: guests[0].code });
     const reclaimedToken = cookieValue(reclaim.setCookie, "qa_guest");
     check("correct code -> 200 + fresh cookie", reclaim.status === 200 && Boolean(reclaimedToken), JSON.stringify(reclaim.json));
+    check("reclaim response identifies the ORIGINAL guest", reclaim.json?.viewer?.ownerId === guests[0].ownerId && reclaim.json?.viewer?.guestName === firstPosts[0].json?.viewer?.guestName, JSON.stringify(reclaim.json?.viewer));
     const reclaimedGuest = await prisma.guest.findFirst({
       where: { credentialHashes: { has: createHash("sha256").update(reclaimedToken).digest("hex") } },
     });
-    check("reclaimed cookie maps to the same guest", reclaimedGuest?.ownerId === guests[0].ownerId, String(reclaimedGuest?.ownerId));
+    check("reclaimed cookie maps to the same guest row", reclaimedGuest?.ownerId === guests[0].ownerId, String(reclaimedGuest?.ownerId));
+
+    // Ownership must actually WORK after reclaiming: the reclaimed cookie
+    // may act as the original owner — and only as the original owner.
+    const reclaimedAnswer = await call("/api/answers", "POST", {
+      questionId: mine.json.id,
+      details: "Answered via reclaimed identity.",
+    }, { cookie: `qa_guest=${reclaimedToken}` });
+    const reclaimedAnswerRow = reclaimedAnswer.json?.id
+      ? await prisma.answer.findUnique({ where: { id: reclaimedAnswer.json.id } })
+      : null;
+    check(
+      "reclaimed guest answers WITH the original ownership (DB row)",
+      reclaimedAnswer.status === 201 && reclaimedAnswerRow?.ownerId === guests[0].ownerId,
+      `status ${reclaimedAnswer.status}, row ownerId ${reclaimedAnswerRow?.ownerId}, expected ${guests[0].ownerId}`
+    );
+    check("reclaimed answer carries the original authorName", reclaimedAnswer.json?.viewer?.guestName === firstPosts[0].json?.viewer?.guestName, JSON.stringify(reclaimedAnswer.json?.viewer));
+    if (firstPosts[1]?.json?.id) {
+      const crossEdit = await call(`/api/questions/${firstPosts[1].json.id}`, "PUT", {
+        title: "Stolen?",
+        details: "Attempted identity theft after reclaim.",
+      }, { cookie: `qa_guest=${reclaimedToken}` });
+      const stolenRow = await prisma.question.findUnique({ where: { id: firstPosts[1].json.id } });
+      check("reclaimed guest CANNOT edit another guest's question", crossEdit.status === 403 && stolenRow?.title === "Concurrent probe 1?", `status ${crossEdit.status}, title ${stolenRow?.title}`);
+    }
 
     console.log("--- cascade delete ---");
     const del = await call(`/api/questions/${mine.json.id}`, "DELETE", undefined, { cookie: myCookie });

@@ -42,7 +42,8 @@ async function QuestionList({ searchParams }) {
   let data;
   try {
     data = await fetchPublicQuestions();
-  } catch {
+  } catch (error) {
+    console.error("[questions page] load failed:", error);
     return (
       <div className={dangerPanelClass}>
         <p>Could not load questions. Please try again later.</p>

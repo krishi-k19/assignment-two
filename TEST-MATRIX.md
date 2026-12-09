@@ -173,7 +173,7 @@ Same contract as section E; both endpoints write the same table. Concurrency row
 | P4 | Missing guest | qa.json row referencing a guest absent from guests.json | import FAILS loudly (except curator `ownerId 0`) — no fabricated ownership | 1 |
 | P5 | Reset guard | `npm.cmd run db:reset` | destructive warning; requires typing `RESET`; refuses non-TTY without `--yes` | — |
 | P6 | Image build | `docker compose up -d --build` | image builds without a running DB; app container runs `migrate deploy` then serves | 200 |
-| P7 | Container flows | POST contact / GET projects through the app container | rows land in the same DB; container admin accepts the `.env` credentials | 200/201 |
+| P7 | Container flows | POST contact / GET projects + open `/projects`, `/blogs`, `/questions` through the app container | pages render DB data (no self-fetch over HTTP); rows land in the same DB; container admin accepts the `.env` credentials | 200/201 |
 | P8 | Restart persistence | `docker compose restart db`, and full `down` → `up -d` | records survive both (named volume `pgdata`); app shows transient errors only during the restart window | 200 |
 | P9 | Container import | `docker compose cp data/. app:/tmp/json-import` + `exec -e IMPORT_DIR=… app npm run db:import-json` | import runs inside the container; image itself never contains the JSON | 0 |
 | P10 | Build without DB | `npm.cmd run build` with the db container stopped | succeeds (no `generateStaticParams`, Suspense boundaries for on-demand params) | 0 |
