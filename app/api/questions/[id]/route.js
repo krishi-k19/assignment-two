@@ -1,4 +1,3 @@
-import { serializeWrite } from "@/lib/jsonStore";
 import { isJsonObject } from "@/lib/httpBody";
 import { resolveViewer, viewerSummary } from "@/lib/qaGuest";
 import {
@@ -109,7 +108,7 @@ export async function PUT(request, { params }) {
   }
   try {
     const viewer = await resolveViewer(request);
-    const result = await serializeWrite(() => updateQuestion(id, body, viewer));
+    const result = await updateQuestion(id, body, viewer);
     if (result.status === "not_found") {
       return Response.json({ error: "Question not found." }, { status: 404 });
     }
@@ -148,7 +147,7 @@ export async function DELETE(request, { params }) {
   }
   try {
     const viewer = await resolveViewer(request);
-    const result = await serializeWrite(() => deleteQuestion(id, viewer));
+    const result = await deleteQuestion(id, viewer);
     if (result.status === "not_found") {
       return Response.json({ error: "Question not found." }, { status: 404 });
     }

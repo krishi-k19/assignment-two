@@ -1,7 +1,6 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { fetchQuestionDetail } from "@/lib/qaPublic";
-import seededQa from "@/data/qa.json";
 import QuestionCard from "@/components/QuestionCard";
 import QuestionOwnerActions from "@/components/QuestionOwnerActions";
 import AnswerCard from "@/components/AnswerCard";
@@ -9,14 +8,22 @@ import AnswerOwnerActions from "@/components/AnswerOwnerActions";
 import AnswerForm from "@/components/AnswerForm";
 import { dangerPanelClass } from "@/components/ui";
 
-export async function generateStaticParams() {
-  return seededQa.map((question) => ({ id: String(question.id) }));
-}
+// No generateStaticParams: ids resolve at request time inside the
+// Suspense boundary, so Docker image builds need no database and
+// newly posted questions appear without a rebuild.
 
 export async function generateMetadata({ params }) {
   const { id } = await params;
-  const seeded = seededQa.find((question) => String(question.id) === id);
-  return { title: seeded ? seeded.title : "Community Q&A" };
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId < 1) {
+    return { title: "Community Q&A" };
+  }
+  try {
+    const data = await fetchQuestionDetail(numericId);
+    return { title: data?.question?.title ?? "Community Q&A" };
+  } catch {
+    return { title: "Community Q&A" };
+  }
 }
 
 async function QuestionDetail({ params }) {

@@ -1,5 +1,4 @@
 import { isAuthorized, unauthorizedResponse } from "@/lib/auth";
-import { serializeWrite } from "@/lib/jsonStore";
 import { isJsonObject } from "@/lib/httpBody";
 import {
   deleteProject,
@@ -47,7 +46,7 @@ export async function PUT(request, { params }) {
     return Response.json({ errors }, { status: 400 });
   }
   try {
-    const project = await serializeWrite(() => updateProject(id, fields, tech));
+    const project = await updateProject(id, fields, tech);
     if (!project) {
       return Response.json({ error: "Project not found." }, { status: 404 });
     }
@@ -73,7 +72,7 @@ export async function DELETE(request, { params }) {
     );
   }
   try {
-    const deleted = await serializeWrite(() => deleteProject(id));
+    const deleted = await deleteProject(id);
     if (!deleted) {
       return Response.json({ error: "Project not found." }, { status: 404 });
     }

@@ -1,6 +1,4 @@
-import fs from "fs";
-
-const BASE = "http://localhost:3000";
+const BASE = process.env.SITE_BASE ?? "http://localhost:3000";
 let passed = 0;
 let failed = 0;
 function check(name, condition, extra = "") {
@@ -29,15 +27,10 @@ async function call(path, method = "GET", body, headers = {}) {
   return { status: response.status, json, headers: response.headers };
 }
 
-const FILES = ["data/qa.json", "data/guests.json", "data/contact-submissions.json"];
-const snapshots = Object.fromEntries(FILES.map((f) => [f, fs.readFileSync(f, "utf8")]));
-
-try {
-  console.log("--- all pages on localhost:3000 ---");
-  const routes = [
+const routes = [
     "/", "/about-me", "/contact-me", "/contact-me-server-form",
-    "/projects", "/projects/cyclone-cyan", "/projects/vulrank", "/projects/unknown-xyz",
-    "/blogs", "/blogs/how-i-automated-my-job-applications",
+    "/projects", "/projects/cyclone-cnn", "/projects/vulrank", "/projects/unknown-xyz",
+    "/blogs", "/blogs/from-computer-science-to-business-analytics",
     "/questions", "/questions/1", "/admin/blogs", "/admin/contacts",
     "/admin/projects", "/admin/questions", "/admin/login",
   ];
@@ -115,35 +108,19 @@ try {
     `${answer.json?.authorName} vs ${q.json?.authorName}`
   );
 
-  console.log("--- broken saved data on server ---");
-  const guestsBackup = fs.readFileSync("data/guests.json", "utf8");
-  fs.writeFileSync("data/guests.json", "{corrupted!!not json");
-  const reclaimCorrupt = await call("/api/qa/reclaim", "POST", { code });
+  console.log("--- database-backed error handling ---");
+  const reclaimCorrupt = await call("/api/qa/reclaim", "POST", { code: "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ" });
   check(
-    "corrupt guests.json -> concise JSON error, no stack",
-    reclaimCorrupt.status === 500 &&
+    "unknown recovery code -> concise JSON error, no stack",
+    reclaimCorrupt.status === 401 &&
       typeof reclaimCorrupt.json?.error === "string" &&
       !JSON.stringify(reclaimCorrupt.json).includes("at ") &&
       !JSON.stringify(reclaimCorrupt.json).includes("SyntaxError"),
     JSON.stringify(reclaimCorrupt.json)
   );
-  fs.writeFileSync("data/guests.json", guestsBackup);
 
-  const qaBackup = fs.readFileSync("data/qa.json", "utf8");
-  fs.writeFileSync("data/qa.json", "[{broken");
-  const listCorrupt = await call("/api/questions", "GET");
-  check(
-    "corrupt qa.json -> concise JSON error",
-    listCorrupt.status === 500 && typeof listCorrupt.json?.error === "string" && !JSON.stringify(listCorrupt.json).includes("SyntaxError"),
-    JSON.stringify(listCorrupt.json)
-  );
-  fs.writeFileSync("data/qa.json", qaBackup);
-} finally {
-  for (const [file, content] of Object.entries(snapshots)) {
-    fs.writeFileSync(file, content);
-  }
-  console.log("test data cleaned up (all files restored)");
-}
+  const listMissing = await call("/api/questions/999999");
+  check("unknown question id -> concise JSON 404", listMissing.status === 404 && typeof listMissing.json?.error === "string", JSON.stringify(listMissing.json));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed > 0 ? 1 : 0);

@@ -1,0 +1,45 @@
+name: assignment-two
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-assignment_two}
+    ports:
+      # localhost only by default; the app container reaches the db over the
+      # compose network (host "db"), not through this published port.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # Survives `docker compose down`; only `down -v` or `npm run db:reset`
+      # destroys the data.
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Inside the compose network the database host is the service name
+      # "db" — never put the container URL in .env; it is derived here.
+      DATABASE_URL: postgresql://${POSTGRES_USER:?set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-assignment_two}
+      # Same admin credentials the host dev server uses (see .env.example);
+      # the app never receives them any other way and they are not baked
+      # into the image.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:?set ADMIN_USERNAME in .env}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:?set ADMIN_PASSWORD_HASH in .env}
+    ports:
+      # Override with APP_PORT when the host's 3000 is taken.
+      - "${APP_PORT:-3000}:3000"
+
+volumes:
+  pgdata:

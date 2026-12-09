@@ -1,5 +1,4 @@
 import { isAuthorized, unauthorizedResponse } from "@/lib/auth";
-import { serializeWrite } from "@/lib/jsonStore";
 import { isJsonObject } from "@/lib/httpBody";
 import {
   deleteBlogPost,
@@ -47,7 +46,7 @@ export async function PUT(request, { params }) {
     return Response.json({ errors }, { status: 400 });
   }
   try {
-    const post = await serializeWrite(() => updateBlogPost(id, patch));
+    const post = await updateBlogPost(id, patch);
     if (!post) {
       return Response.json({ error: "Blog post not found." }, { status: 404 });
     }
@@ -73,7 +72,7 @@ export async function DELETE(request, { params }) {
     );
   }
   try {
-    const deleted = await serializeWrite(() => deleteBlogPost(id));
+    const deleted = await deleteBlogPost(id);
     if (!deleted) {
       return Response.json({ error: "Blog post not found." }, { status: 404 });
     }

@@ -1,9 +1,8 @@
-import { serializeWrite } from "@/lib/jsonStore";
 import { isJsonObject } from "@/lib/httpBody";
+import { withTransactionRetry } from "@/lib/prisma";
 import {
   createGuestWithCredentials,
   guestCookieHeader,
-  removeGuestByOwnerId,
   resolveViewer,
   viewerSummary,
 } from "@/lib/qaGuest";
@@ -74,11 +73,15 @@ export async function POST(request) {
     return Response.json({ errors }, { status: 400 });
   }
   try {
-    const result = await serializeWrite(async () => {
-      let viewer = await resolveViewer(request);
+    // Guest creation and the question insert commit or roll back together:
+    // a failed question never burns a guest row or its recovery code, and
+    // concurrent first-time posters that draw the same guest name retry the
+    // whole transaction with a fresh name.
+    const result = await withTransactionRetry(async (tx) => {
+      let viewer = await resolveViewer(request, tx);
       let issued = null;
       if (!viewer.guest) {
-        const created = await createGuestWithCredentials();
+        const created = await createGuestWithCredentials(tx);
         viewer = {
           isAdmin: viewer.isAdmin,
           guest: {
@@ -88,15 +91,8 @@ export async function POST(request) {
         };
         issued = { token: created.token, recoveryCode: created.recoveryCode };
       }
-      try {
-        const question = await createQuestion(fields, viewer.guest);
-        return { question, issued, viewer };
-      } catch (error) {
-        if (issued) {
-          await removeGuestByOwnerId(viewer.guest.ownerId);
-        }
-        throw error;
-      }
+      const question = await createQuestion(fields, viewer.guest, tx);
+      return { question, issued, viewer };
     });
     const headers = { ...NO_STORE };
     if (result.issued) {

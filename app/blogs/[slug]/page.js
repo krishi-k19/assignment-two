@@ -3,13 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { fetchPublicBlogPosts } from "@/lib/publicPosts";
 import { formatDate } from "@/lib/formatDate";
-import seededPosts from "@/data/blog-posts.json";
 
-export async function generateStaticParams() {
-  return seededPosts
-    .filter((post) => post.isPublic)
-    .map((post) => ({ slug: post.slug }));
-}
+// No generateStaticParams: slugs resolve at request time inside the
+// Suspense boundary, so Docker image builds need no database and
+// runtime-created posts appear without a rebuild.
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;

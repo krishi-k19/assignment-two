@@ -1,5 +1,4 @@
 import { isAuthorized, unauthorizedResponse } from "@/lib/auth";
-import { serializeWrite } from "@/lib/jsonStore";
 import { isJsonObject } from "@/lib/httpBody";
 import {
   createBlogPost,
@@ -44,9 +43,7 @@ export async function POST(request) {
     return Response.json({ errors }, { status: 400 });
   }
   try {
-    const post = await serializeWrite(() =>
-      createBlogPost(fields, tags, isPublic)
-    );
+    const post = await createBlogPost(fields, tags, isPublic);
     return Response.json(
       { ok: true, id: post.id, slug: post.slug },
       { status: 201 }

@@ -46,5 +46,38 @@
         "updatedAt": "2026-11-13T08:20:00.000Z"
       }
     ]
+  },
+  {
+    "id": 6,
+    "title": "demo",
+    "details": "this is example text",
+    "topic": "Analytics",
+    "ownerId": 4,
+    "authorName": "curious-raven-42",
+    "createdAt": "2026-11-21T07:33:52.824Z",
+    "updatedAt": "2026-11-21T07:33:52.824Z",
+    "answers": []
+  },
+  {
+    "id": 7,
+    "title": "m,nmbhj",
+    "details": "iopkpkp",
+    "topic": "Analytics",
+    "ownerId": 5,
+    "authorName": "quiet-elk-29",
+    "createdAt": "2026-11-21T07:46:59.618Z",
+    "updatedAt": "2026-11-21T07:46:59.618Z",
+    "answers": []
+  },
+  {
+    "id": 8,
+    "title": "hollo",
+    "details": "hook",
+    "topic": "Analytics",
+    "ownerId": 6,
+    "authorName": "keen-panda-72",
+    "createdAt": "2026-11-21T07:55:58.763Z",
+    "updatedAt": "2026-11-21T07:55:58.763Z",
+    "answers": []
   }
 ]

@@ -2,11 +2,10 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { fetchProjects } from "@/lib/publicProjects";
-import seededProjects from "@/data/projects.json";
 
-export async function generateStaticParams() {
-  return seededProjects.map((project) => ({ slug: project.slug }));
-}
+// No generateStaticParams: slugs resolve at request time inside the
+// Suspense boundary, so Docker image builds need no database and
+// runtime-created projects appear without a rebuild.
 
 export async function generateMetadata({ params }) {
   const { slug } = await params;

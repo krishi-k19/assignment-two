@@ -1,5 +1,4 @@
 import { isAuthorized, unauthorizedResponse } from "@/lib/auth";
-import { serializeWrite } from "@/lib/jsonStore";
 import { isJsonObject } from "@/lib/httpBody";
 import {
   deleteContactSubmission,
@@ -47,9 +46,7 @@ export async function PUT(request, { params }) {
     return Response.json({ errors }, { status: 400 });
   }
   try {
-    const submission = await serializeWrite(() =>
-      updateContactSubmission(id, fields)
-    );
+    const submission = await updateContactSubmission(id, fields);
     if (!submission) {
       return Response.json(
         { error: "Submission not found." },
@@ -78,7 +75,7 @@ export async function DELETE(request, { params }) {
     );
   }
   try {
-    const deleted = await serializeWrite(() => deleteContactSubmission(id));
+    const deleted = await deleteContactSubmission(id);
     if (!deleted) {
       return Response.json(
         { error: "Submission not found." },

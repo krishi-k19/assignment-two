@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import NavBar from "@/components/NavBar";
 import "./globals.css";
@@ -38,7 +39,11 @@ export default function RootLayout({ children }) {
     >
       <body className="flex min-h-full flex-col bg-background text-foreground">
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-        <NavBar />
+        {/* NavBar reads usePathname(); on-demand dynamic routes need a
+            Suspense boundary around URL data access. */}
+        <Suspense fallback={<nav aria-label="Loading navigation" />}>
+          <NavBar />
+        </Suspense>
         <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-10">
           {children}
         </main>

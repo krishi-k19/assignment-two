@@ -1,9 +1,8 @@
-import { serializeWrite } from "@/lib/jsonStore";
 import { isJsonObject } from "@/lib/httpBody";
+import { withTransactionRetry } from "@/lib/prisma";
 import {
   createGuestWithCredentials,
   guestCookieHeader,
-  removeGuestByOwnerId,
   resolveViewer,
   viewerSummary,
 } from "@/lib/qaGuest";
@@ -90,15 +89,22 @@ export async function POST(request) {
     return Response.json({ errors }, { status: 400 });
   }
   try {
-    const result = await serializeWrite(async () => {
-      let viewer = await resolveViewer(request);
-      const questions = await listQuestions();
-      if (!questions.some((item) => item.id === questionId)) {
+    // Question existence is checked BEFORE any guest is created, so an
+    // unknown question never burns an identity. Guest creation and the
+    // answer insert commit or roll back together under the same retry
+    // contract as question posts.
+    const result = await withTransactionRetry(async (tx) => {
+      let viewer = await resolveViewer(request, tx);
+      const question = await tx.question.findUnique({
+        where: { id: questionId },
+        select: { id: true },
+      });
+      if (!question) {
         return { outcome: { status: "not_found" }, issued: null, viewer };
       }
       let issued = null;
       if (!viewer.guest) {
-        const created = await createGuestWithCredentials();
+        const created = await createGuestWithCredentials(tx);
         viewer = {
           isAdmin: viewer.isAdmin,
           guest: {
@@ -108,18 +114,8 @@ export async function POST(request) {
         };
         issued = { token: created.token, recoveryCode: created.recoveryCode };
       }
-      try {
-        const outcome = await createAnswer(questionId, fields, viewer.guest);
-        if (outcome.status === "not_found" && issued) {
-          await removeGuestByOwnerId(viewer.guest.ownerId);
-        }
-        return { outcome, issued, viewer };
-      } catch (error) {
-        if (issued) {
-          await removeGuestByOwnerId(viewer.guest.ownerId);
-        }
-        throw error;
-      }
+      const outcome = await createAnswer(questionId, fields, viewer.guest, tx);
+      return { outcome, issued, viewer };
     });
     if (result.outcome.status === "not_found") {
       return Response.json({ error: "Question not found." }, { status: 404 });

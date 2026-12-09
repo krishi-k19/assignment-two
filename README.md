@@ -3,8 +3,10 @@
 A personal portfolio website for Krishi Konindala built with Next.js (App
 Router), React, and Tailwind CSS. Part 1 covers the static pages and
 dynamically routed project pages; **Part 2 adds an API-backed contact form
-and full blog management** — a protected admin panel that writes posts to
-JSON, plus a public blog that renders them with dynamic per-post routes.
+and full blog management** — a protected admin panel with full post CRUD,
+plus a public blog that renders posts with dynamic per-post routes.
+**Part 3 (this branch) moves all records into PostgreSQL** via Prisma and
+Docker Compose — see "Database & Docker" below.
 
 ## Local setup
 
@@ -50,6 +52,72 @@ Blog administration is protected by credentials stored in `.env.local`
    HttpOnly, HMAC-signed session cookie (7-day expiry). The original
    username/password verification stays available for `curl` via HTTP Basic
    Auth on every write endpoint.
+
+## Database & Docker (Assignment 3)
+
+PostgreSQL runs via Docker Compose alongside the app container. All
+persistent data lives in the database; the JSON files in `data/` become a
+one-time import source and are **never baked into the image** (see
+[.dockerignore](.dockerignore)).
+
+### One-time environment setup
+
+1. Install Docker Desktop and make sure `docker compose version` works.
+2. Copy the example env file and fill it in:
+
+   ```powershell
+   Copy-Item .env.example .env   # then edit: Postgres password, admin login
+   ```
+
+   `.env` is git-ignored and is the **single source of credentials**: docker
+   compose interpolates the `POSTGRES_*`/`ADMIN_*` variables, the app
+   container receives `DATABASE_URL` (host `db`) and the admin settings
+   injected by compose, and host-side commands (`npm.cmd run dev`, Prisma
+   CLI) read the same file with the `localhost` `DATABASE_URL`. Keep
+   `.env.local` only if you want host-specific overrides — it wins over
+   `.env`.
+3. Never commit `.env`, real passwords, or `data/guests.json`.
+
+### Daily commands
+
+| Command | What it does |
+|---|---|
+| `npm.cmd run db:up` | Start just the database (for host-side dev) |
+| `npm.cmd run db:down` | Stop the database (volume is kept) |
+| `npm.cmd run db:migrate` | Apply the checked-in migrations (`prisma migrate deploy`) |
+| `npm.cmd run db:migrate:dev` | Create a new migration while developing |
+| `npm.cmd run db:seed` | Insert the idempotent **demo** examples (`prisma/seed.js`) |
+| `npm.cmd run db:import-json` | Import the **real** data from `data/*.json` (insert-if-absent, preserves ids + ownership) |
+| `npm.cmd run db:import-json -- --dry-run` | Preview the import without writing |
+| `npm.cmd run db:reset` | **Destructive** — prompts, then drops all data and replays migrations + seed |
+| `docker compose up --build` | Start db **and** app container together (migrations apply automatically) |
+| `docker compose down` | Stop both (volume is kept) |
+| `docker compose down -v` | **Destroys all database data** |
+
+### Data safety rules
+
+- The app container reaches Postgres as host `db` over the compose network;
+  `5432` is published to `127.0.0.1` only.
+- Records survive `docker compose down` + `up` (named volume `pgdata`);
+  only `down -v` or the later `npm run db:reset` (interactive warning +
+  explicit confirmation) deletes them.
+- Seed (`prisma db seed`) and the real-data importer (`npm run
+  db:import-json`) are **insert-if-absent**: reruns skip existing rows, so
+  admin edits are never overwritten, and both preserve guest `ownerId`s so
+  Q&A ownership cannot be mixed. Conflicting identities (a slug or guest
+  name already taken by a different row) are skipped with a warning, never
+  merged. Seed examples are self-contained demo content with ids in the
+  9000+ range — separate from real imports by construction.
+- Private JSON reaches the importer without image layers seeing it: copy
+  `data/` into the running container as a temp dir and import from there:
+
+  ```powershell
+  docker compose cp data/. app:/tmp/json-import
+  docker compose exec -e IMPORT_DIR=/tmp/json-import app npm run db:import-json
+  ```
+
+  The importer reads `IMPORT_DIR` (defaults to `./data` on the host) and
+  the image itself never contains guest hashes or submissions.
 
 ## Pages and routes
 

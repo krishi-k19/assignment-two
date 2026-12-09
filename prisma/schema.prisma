@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Q&A guest identity. ownerId is the primary key because it is the value
+// exposed in cookies and API payloads; imported guests keep their ids and
+// therefore their ownership. Guests are never deleted while they still own
+// questions or answers (Restrict is the default for required relations).
+model Guest {
+  ownerId          Int        @id @default(autoincrement())
+  guestName        String     @unique
+  credentialHashes String[]
+  createdAt        DateTime   @default(now())
+  questions        Question[]
+  answers          Answer[]
+}
+
+model ContactSubmission {
+  id          Int       @id @default(autoincrement())
+  name        String
+  email       String
+  message     String
+  submittedAt DateTime  @default(now())
+  updatedAt   DateTime?
+}
+
+model BlogPost {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique
+  title     String
+  excerpt   String   @default("")
+  content   String
+  tags      String[] @default([])
+  isPublic  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now())
+}
+
+model Project {
+  id          Int      @id @default(autoincrement())
+  slug        String   @unique
+  title       String
+  tagline     String
+  description String
+  tech        String[] @default([])
+  repo        String   @default("")
+  demo        String   @default("")
+}
+
+model Question {
+  id         Int      @id @default(autoincrement())
+  title      String
+  details    String
+  topic      String   @default("")
+  ownerId    Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now())
+  owner      Guest    @relation(fields: [ownerId], references: [ownerId])
+  answers    Answer[]
+
+  @@index([ownerId])
+}
+
+model Answer {
+  id         Int      @id @default(autoincrement())
+  details    String
+  questionId Int
+  ownerId    Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now())
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  owner      Guest    @relation(fields: [ownerId], references: [ownerId])
+
+  @@index([questionId])
+  @@index([ownerId])
+}

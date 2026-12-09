@@ -1,0 +1,23 @@
+node_modules
+.next
+.git
+.gitignore
+
+# Secrets and local env files never enter image layers.
+.env*
+!.env.example
+
+# Private/runtime data (contact submissions, guest credential hashes, QA
+# content) is imported into the database at deploy time, never baked in.
+data
+*.tmp
+
+prompt log.txt
+PLAN.md
+PROMPT-LOG.md
+TEST-MATRIX.md
+
+# Compose/Docker metadata itself
+Dockerfile
+.dockerignore
+docker-compose.yml
