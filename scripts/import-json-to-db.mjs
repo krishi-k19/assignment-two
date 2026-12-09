@@ -154,6 +154,10 @@ function prepareContentRows(rows, label, { withDates = false } = {}) {
   return prepared;
 }
 
+function escapeRegex(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 async function main() {
   console.log(`Importing from: ${dataDir}${dryRun ? " (dry run — read-only validation)" : ""}`);
 
@@ -225,7 +229,22 @@ async function main() {
 
     // ---- 1. Guests first (identity anchors) ----
     for (const guest of guests) {
-      if (await db.guest.findUnique({ where: { [GUEST_ID_FIELD]: guest.id } })) {
+      const existing = await db.guest.findUnique({
+        where: { [GUEST_ID_FIELD]: guest.id },
+      });
+      if (existing) {
+        // Already imported by an earlier run? The rename pattern marks
+        // guests this importer renamed (name taken by someone else).
+        const renamePattern = new RegExp(
+          `^${escapeRegex(guest.guestName)}-imported-\\d+$`
+        );
+        if (existing.guestName !== guest.guestName && !renamePattern.test(existing.guestName)) {
+          // The ID belongs to a DIFFERENT person. Importing the posts
+          // would hand them to a stranger — stop the whole import.
+          throw new Error(
+            `Import aborted: guest ${GUEST_ID_FIELD} ${guest.id} already exists in the database as "${existing.guestName}", but the import says "${guest.guestName}". These are different people — refusing to give the imported posts to the existing guest.`
+          );
+        }
         counts.Guest.skipped += 1;
         continue;
       }
@@ -280,6 +299,11 @@ async function main() {
     }
 
     // ---- 3. Q&A: questions then their answers, ids preserved ----
+    // A question id that already exists is skipped (admin edits win), but
+    // its identity is checked: if the database question is a DIFFERENT
+    // question (title differs from the import), new answers from this
+    // import are NOT attached to it.
+    const trustedQuestionIds = new Set();
     for (const question of questions) {
       const existing = await db.question.findUnique({ where: { id: question.id } });
       if (existing) {
@@ -288,17 +312,26 @@ async function main() {
           warnings.push(
             `Question ${question.id} skipped: database title differs from the import ("${existing.title}" vs "${question.title}") — keeping the database (admin edits win).`
           );
+        } else {
+          trustedQuestionIds.add(question.id);
         }
         continue;
       }
       if (!dryRun) {
         await db.question.create({ data: question });
       }
+      trustedQuestionIds.add(question.id);
       counts.Question.inserted += 1;
     }
     for (const answer of answers) {
       if (await db.answer.findUnique({ where: { id: answer.id } })) {
         counts.Answer.skipped += 1;
+        continue;
+      }
+      if (!trustedQuestionIds.has(answer.questionId)) {
+        warnings.push(
+          `Answer ${answer.id} NOT attached: question ${answer.questionId} already belongs to a different question in the database — refusing to give the answer to the wrong question.`
+        );
         continue;
       }
       if (!dryRun) {

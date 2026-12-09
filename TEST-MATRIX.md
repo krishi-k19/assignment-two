@@ -62,7 +62,7 @@ $env:SITE_BASE = "http://localhost:<port>"; node scripts\test-site-health.mjs  #
 | E1–E3 | Valid submissions | 201 `{"ok":true,"id":N}`; row in `ContactSubmission`; ids monotonic (sequence-based, never reused after failures) | 201 |
 | E4, E6–E8 | Invalid input (missing name / blank message / multiple errors / malformed JSON) | 400 per-field `errors`; **DB row count unchanged** (rejected writes insert nothing) | 400 |
 | E5 | Email edge cases | nonempty local + ≥2 nonempty domain labels + no whitespace accepted; everything else 400 | 201/400 |
-| E9 | No id reuse | after rejected attempts, next id = sequence next (no gaps consumed by failures) | 201 |
+| E9 | No id reuse | after rejected attempts (invalid input), next id = sequence next — invalid input never reaches the DB; a failed transaction may leave a sequence gap (Postgres) but ids are never reused | 201 |
 | E11–E12 | Trimming | stored values trimmed; no length rules beyond blank-after-trim | 201 |
 | E13 | Concurrency | 25 parallel valid POSTs | all 201; 25 rows; unique ids; no lost updates (Postgres ACID) |
 
@@ -169,7 +169,9 @@ Same contract as section E; both endpoints write the same table. Concurrency row
 |---|---|---|---|---|
 | P1 | Fresh migration | `docker compose up -d db` then `npm.cmd run db:migrate` | checked-in `20261208000000_init` applies; schema matches `prisma/schema.prisma` | 0 |
 | P2 | Demo seed | `npm.cmd run db:seed` | demo rows (ids 9000+) inserted; **rerun skips everything** (insert-if-absent) | 0 |
-| P3 | Real import | `npm.cmd run db:import-json` | `data/*.json` imported preserving ids + guest `ownerId`s; **rerun skips everything**; conflicting identity → warning, never merged | 0 |
+| P3 | Real import | `npm.cmd run db:import-json` | `data/*.json` imported preserving ids + guest `ownerId`s; **rerun skips everything**; name taken by another guest → import renamed, never merged | 0 |
+| P3b | Guest id conflict | import where an `ownerId` already exists in the DB as a **different person** (different `guestName`) | import ABORTS loudly — no posts handed to the stranger; DB unchanged | 1 |
+| P3c | Question id conflict | import where a question id already exists as a **different question** (title drift) | question kept (admin edits win); its new answers are **NOT attached** (warning); DB unchanged | 0 |
 | P4 | Missing guest | qa.json row referencing a guest absent from guests.json | import FAILS loudly (except curator `ownerId 0`) — no fabricated ownership | 1 |
 | P5 | Reset guard | `npm.cmd run db:reset` | destructive warning; requires typing `RESET`; refuses non-TTY without `--yes` | — |
 | P6 | Image build | `docker compose up -d --build` | image builds without a running DB; app container runs `migrate deploy` then serves | 200 |

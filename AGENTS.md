@@ -16,7 +16,8 @@
   pages at `/projects/[slug]`. Contact form submissions must be persisted
   (now as `ContactSubmission` rows; originally JSON).
 - Extensions (blogs + contact): `/contact-me` page → `POST /api/contacts`
-  (same JSON file as `/api/contact`); Basic-Auth-protected `/admin/blogs`
+  (persists a `ContactSubmission` row, same as `/api/contact`);
+  Basic-Auth-protected `/admin/blogs`
   (full CRUD) → `POST/PUT/DELETE /api/blogs[/id]`; public `/blogs` +
   dynamically routed `/blogs/[slug]` → `GET /api/blogs` (public posts only).
 - Extensions (community Q&A): `/questions` + `/questions/[id]` pages,
@@ -69,9 +70,14 @@
 - `scripts/import-json-to-db.mjs` — one-time REAL-data importer: guests
   first keyed by exact `ownerId`, then questions/answers/projects/posts/
   contacts with explicit ids; missing referenced guests FAIL the import
-  (except curator `ownerId 0`); conflicting slugs/names are skipped with a
-  warning, never merged; sequence bumps via `setval`; one transaction;
-  `--dry-run` supported; `IMPORT_DIR` env for container imports.
+  (except curator `ownerId 0`); a guest id that already exists as a
+  DIFFERENT person aborts the import (posts are never handed to a
+  stranger); a question id that already exists as a DIFFERENT question is
+  kept (admin edits win) and its new answers are NOT attached; conflicting
+  slugs/names are renamed or skipped with a warning, never merged;
+  sequence bumps via `setval`; one transaction; `--dry-run` writes
+  nothing; `--dir` / `IMPORT_DIR` env for alternate sources (containers,
+  conflict tests via `scripts/test-import-conflicts.mjs`).
 - `lib/contactStore.js` — contact validation + `ContactSubmission` CRUD.
 - `lib/auth.js` — two equivalent credentials paths: **HTTP Basic Auth**
   (verifies the `Authorization` header against `ADMIN_USERNAME` + scrypt
@@ -172,8 +178,9 @@
   `slug` values in `data/projects.json`.
 - Form submissions must persist as `ContactSubmission` rows (both
   `/api/contact` and `/api/contacts`); a rejected/failed submission must
-  leave the table unchanged and must not consume an id (Postgres sequences
-  only advance on committed inserts).
+  leave the table unchanged. Invalid input is rejected BEFORE any insert,
+  so it consumes no id; a storage failure mid-insert can leave a sequence
+  gap (Postgres sequences do not roll back) but ids are never reused.
 - Concurrent writes are safe at the DATABASE level: unique indexes on
   `guestName`/`slug` plus whole-transaction retry (`withTransactionRetry`)
   and suffix-regeneration for slugs. Do not re-add file-level queues or

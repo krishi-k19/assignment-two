@@ -47,3 +47,6 @@ next-env.d.ts
 # guest credential registry (runtime-only, contains visitor credential hashes)
 /data/guests.json
 prompt log.txt
+
+# generated on demand by scripts/test-import-conflicts.mjs
+scripts/test-data/
