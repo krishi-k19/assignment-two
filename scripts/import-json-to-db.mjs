@@ -164,6 +164,7 @@ function validateGuestCredentials(guest) {
 // Same rules as lib/contactStore.js — a contact submission with a
 // malformed email is rejected by the API, so the import refuses it too.
 const DOMAIN_LABEL_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+const LOCAL_PART_PATTERN = /^[a-zA-Z0-9!#$%&'*+\-/=?^_`{|}~]+(?:\.[a-zA-Z0-9!#$%&'*+\-/=?^_`{|}~]+)*$/;
 
 function isValidContactEmail(value) {
   if (/\s/.test(value)) {
@@ -174,7 +175,7 @@ function isValidContactEmail(value) {
     return false;
   }
   const [local, domain] = parts;
-  if (!local) {
+  if (!LOCAL_PART_PATTERN.test(local)) {
     return false;
   }
   const labels = domain.split(".");
@@ -184,9 +185,26 @@ function isValidContactEmail(value) {
   return labels.every((label) => DOMAIN_LABEL_PATTERN.test(label));
 }
 
-// Anchored at BOTH ends — "https://example.com bad" must not pass by
-// matching a well-formed prefix.
-const URL_PATTERN = /^https?:\/\/\S+\.\S+$/i;
+// Real URL parsing, not a regex on the shape: the string must parse as
+// an absolute http(s) URL with a hostname. Raw whitespace anywhere fails
+// (WHATWG URL would otherwise silently encode it), invalid ports fail
+// ("https://example.com:bad" throws), and non-http schemes fail. Hosts
+// without dots ("http://localhost:3000") are valid.
+function isValidHttpUrl(value) {
+  if (typeof value !== "string" || !value.trim() || /\s/.test(value)) {
+    return false;
+  }
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return false;
+  }
+  return url.hostname.length > 0;
+}
 
 function prepareContentRows(rows, label, { withDates = false } = {}) {
   const prepared = [];
@@ -242,7 +260,7 @@ async function main() {
   for (const project of projects) {
     for (const field of ["repo", "demo"]) {
       const value = project[field];
-      if (value && (typeof value !== "string" || !URL_PATTERN.test(String(value).trim()))) {
+      if (value && !isValidHttpUrl(String(value).trim())) {
         invalidProjectIds.add(project.id);
         warnings.push(
           `Project ${project.id} skipped: ${field} link ${JSON.stringify(value)} is not a valid http(s) URL.`

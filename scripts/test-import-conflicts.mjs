@@ -112,93 +112,213 @@ const counts = async () => ({
 });
 
 // ---- fixtures owned (and cleaned up) by this suite ----
-// Every fixture row carries a recognizable signature. Cleanup only
-// deletes rows whose id is in the suite range AND whose content matches
-// the signature — pre-existing data is never deleted, even if a foreign
-// row somehow landed in the range.
-const created = { guestIds: [], questionIds: [], answerIds: [] };
-const SUITE_GUEST_PREFIX = "conflict-suite-";
+// Cleanup deletes ONLY rows this suite created, proven by exact content:
+// every row the suite creates is registered with its full snapshot, and
+// cleanup removes a row only if the current content still matches that
+// snapshot field-for-field. No label heuristics — a pre-existing question
+// whose details happen to say "probe" is never touched.
+const registered = {
+  guests: new Map(),
+  questions: new Map(),
+  answers: new Map(),
+};
+const registerGuest = (guest) => {
+  if (!guest) {
+    return;
+  }
+  registered.guests.set(guest.ownerId, {
+    guestName: guest.guestName,
+    credentialHashes: [...guest.credentialHashes],
+  });
+};
+const registerQuestion = (question) => {
+  if (!question) {
+    return;
+  }
+  registered.questions.set(question.id, {
+    title: question.title,
+    details: question.details,
+    topic: question.topic,
+    ownerId: question.ownerId,
+  });
+};
+const registerAnswer = (answer) => {
+  if (!answer) {
+    return;
+  }
+  registered.answers.set(answer.id, {
+    details: answer.details,
+    questionId: answer.questionId,
+    ownerId: answer.ownerId,
+  });
+};
+
+// The exact content the fixed fixture ids are (re)created with. At setup,
+// leftovers from a crashed previous run are removed ONLY when they match
+// this content exactly; anything else occupying these ids aborts the
+// suite so an operator can clean it up manually.
+const KNOWN_FIXTURES = {
+  guests: {
+    [T.guest]: { guestName: "conflict-suite-original", credentialHashes: [HASH_A] },
+    [T.renameGuest]: { guestName: "conflict-suite-original-imported-1", credentialHashes: [HASH_C] },
+    [8012]: { guestName: "conflict-suite-dbonly", credentialHashes: ["beef0000beef0000beef0000beef0000beef0000beef0000beef0000beef0000"] },
+  },
+  questions: {
+    [T.question]: { title: "Conflict suite question", details: "Original details from the conflict suite.", topic: "suite", ownerId: T.guest },
+    [T.renameQuestion]: { title: "Rename probe question", details: "probe", topic: "probe", ownerId: T.renameGuest },
+  },
+  answers: {
+    [T.answer]: { details: "Original answer from the conflict suite.", questionId: T.question, ownerId: T.guest },
+  },
+};
+const sameJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const removeFixtureLeftovers = async () => {
+  for (const [id, expected] of Object.entries(KNOWN_FIXTURES.answers)) {
+    const current = await prisma.answer.findUnique({ where: { id: Number(id) } });
+    if (!current) {
+      continue;
+    }
+    if (
+      current.details === expected.details &&
+      current.questionId === expected.questionId &&
+      current.ownerId === expected.ownerId
+    ) {
+      await prisma.answer.delete({ where: { id: Number(id) } });
+    } else {
+      throw new Error(
+        `Answer ${id} exists with unexpected content — not provably a suite fixture. Remove it manually and rerun.`
+      );
+    }
+  }
+  for (const [id, expected] of Object.entries(KNOWN_FIXTURES.questions)) {
+    const current = await prisma.question.findUnique({ where: { id: Number(id) } });
+    if (!current) {
+      continue;
+    }
+    if (
+      current.title === expected.title &&
+      current.details === expected.details &&
+      current.topic === expected.topic &&
+      current.ownerId === expected.ownerId
+    ) {
+      await prisma.question.delete({ where: { id: Number(id) } });
+    } else {
+      throw new Error(
+        `Question ${id} exists with unexpected content ("${current.title}") — not provably a suite fixture. Remove it manually and rerun.`
+      );
+    }
+  }
+  // Guests last — questions must be gone first (FK Restrict).
+  for (const [ownerId, expected] of Object.entries(KNOWN_FIXTURES.guests)) {
+    const current = await prisma.guest.findUnique({ where: { ownerId: Number(ownerId) } });
+    if (!current) {
+      continue;
+    }
+    if (
+      current.guestName === expected.guestName &&
+      sameJson([...current.credentialHashes].sort(), [...expected.credentialHashes].sort())
+    ) {
+      await prisma.guest.delete({ where: { ownerId: Number(ownerId) } });
+    } else {
+      throw new Error(
+        `Guest ${ownerId} exists with unexpected content ("${current.guestName}") — not provably a suite fixture. Remove it manually and rerun.`
+      );
+    }
+  }
+};
+
 const cleanup = async () => {
-  const guestIds = [...new Set([T.guest, T.renameGuest, ...created.guestIds])];
-  const questionIds = [
-    ...new Set([T.question, T.renameQuestion, T.orphanQuestion, 8010, ...created.questionIds]),
-  ];
-  const answerIds = [...new Set([T.answer, 8011, ...created.answerIds])];
-  // Fetch then filter by signature before deleting anything.
-  const guestRows = await prisma.guest.findMany({
-    where: { ownerId: { in: guestIds }, guestName: { startsWith: SUITE_GUEST_PREFIX } },
-    select: { ownerId: true },
-  });
-  const questionRows = await prisma.question.findMany({
-    where: { id: { in: questionIds }, OR: [
-      { title: { startsWith: "Conflict suite" } },
-      { title: { startsWith: "Rename probe" } },
-      { title: { startsWith: "Orphan probe" } },
-      { title: { startsWith: "Imposter probe" } },
-      { details: "probe" },
-    ] },
-    select: { id: true },
-  });
-  const answerRows = await prisma.answer.findMany({
-    where: { id: { in: answerIds }, OR: [
-      { details: { startsWith: "Original answer from the conflict suite" } },
-      { details: { startsWith: "Probe answer" } },
-      { details: "probe" },
-    ] },
-    select: { id: true },
-  });
-  if (answerRows.length > 0) {
-    await prisma.answer.deleteMany({
-      where: { id: { in: answerRows.map((row) => row.id) } },
-    });
+  let removed = { guests: 0, questions: 0, answers: 0 };
+  const leftAlone = [];
+  for (const [id, expected] of registered.answers) {
+    const current = await prisma.answer.findUnique({ where: { id } });
+    if (!current) {
+      continue;
+    }
+    if (
+      current.details === expected.details &&
+      current.questionId === expected.questionId &&
+      current.ownerId === expected.ownerId
+    ) {
+      await prisma.answer.delete({ where: { id } });
+      removed.answers += 1;
+    } else {
+      leftAlone.push(`answer ${id}`);
+    }
   }
-  if (questionRows.length > 0) {
-    await prisma.question.deleteMany({
-      where: { id: { in: questionRows.map((row) => row.id) } },
-    });
+  for (const [id, expected] of registered.questions) {
+    const current = await prisma.question.findUnique({ where: { id } });
+    if (!current) {
+      continue;
+    }
+    if (
+      current.title === expected.title &&
+      current.details === expected.details &&
+      current.topic === expected.topic &&
+      current.ownerId === expected.ownerId
+    ) {
+      await prisma.question.delete({ where: { id } });
+      removed.questions += 1;
+    } else {
+      leftAlone.push(`question ${id}`);
+    }
   }
-  if (guestRows.length > 0) {
-    await prisma.guest.deleteMany({
-      where: { ownerId: { in: guestRows.map((row) => row.ownerId) } },
-    });
+  // Guests last — their questions must be gone first (FK Restrict).
+  for (const [ownerId, expected] of registered.guests) {
+    const current = await prisma.guest.findUnique({ where: { ownerId } });
+    if (!current) {
+      continue;
+    }
+    if (
+      current.guestName === expected.guestName &&
+      sameJson([...current.credentialHashes].sort(), [...expected.credentialHashes].sort())
+    ) {
+      await prisma.guest.delete({ where: { ownerId } });
+      removed.guests += 1;
+    } else {
+      leftAlone.push(`guest ${ownerId}`);
+    }
   }
-  return {
-    guests: guestRows.length,
-    questions: questionRows.length,
-    answers: answerRows.length,
-  };
+  if (leftAlone.length > 0) {
+    console.log(`WARN: rows changed after creation — left alone: ${leftAlone.join(", ")}`);
+  }
+  return removed;
 };
 
 try {
-  await cleanup(); // leftover from a crashed previous run, if any
+  await removeFixtureLeftovers(); // crashed previous run, if any (exact match only)
 
-  await prisma.guest.create({
-    data: {
-      ownerId: T.guest,
-      guestName: "conflict-suite-original",
-      credentialHashes: [HASH_A],
-    },
-  });
-  created.guestIds.push(T.guest);
-  await prisma.question.create({
-    data: {
-      id: T.question,
-      title: "Conflict suite question",
-      details: "Original details from the conflict suite.",
-      topic: "suite",
-      ownerId: T.guest,
-    },
-  });
-  created.questionIds.push(T.question);
-  await prisma.answer.create({
-    data: {
-      id: T.answer,
-      details: "Original answer from the conflict suite.",
-      questionId: T.question,
-      ownerId: T.guest,
-    },
-  });
-  created.answerIds.push(T.answer);
+  registerGuest(
+    await prisma.guest.create({
+      data: {
+        ownerId: T.guest,
+        guestName: "conflict-suite-original",
+        credentialHashes: [HASH_A],
+      },
+    })
+  );
+  registerQuestion(
+    await prisma.question.create({
+      data: {
+        id: T.question,
+        title: "Conflict suite question",
+        details: "Original details from the conflict suite.",
+        topic: "suite",
+        ownerId: T.guest,
+      },
+    })
+  );
+  registerAnswer(
+    await prisma.answer.create({
+      data: {
+        id: T.answer,
+        details: "Original answer from the conflict suite.",
+        questionId: T.question,
+        ownerId: T.guest,
+      },
+    })
+  );
 
   // A decoy that mimics "probe" content but was NOT created by this
   // suite's importer cases — cleanup must leave it completely alone.
@@ -367,8 +487,9 @@ try {
     check("D4: probe question keeps the renamed owner", probe?.ownerId === T.renameGuest);
     const original = await prisma.guest.findUnique({ where: { ownerId: T.guest } });
     check("D5: original fixture guest untouched (no merge)", original?.credentialHashes[0] === HASH_A);
-    created.guestIds.push(T.renameGuest);
-    created.questionIds.push(T.renameQuestion);
+    // Register the imported rows for exact-content cleanup.
+    registerGuest(await prisma.guest.findUnique({ where: { ownerId: T.renameGuest } }));
+    registerQuestion(await prisma.question.findUnique({ where: { id: T.renameQuestion } }));
   }
 
   // ---- E. missing owner -> fail loudly ----
@@ -404,7 +525,7 @@ try {
         credentialHashes: ["beef0000beef0000beef0000beef0000beef0000beef0000beef0000beef0000"],
       },
     });
-    created.guestIds.push(dbOnlyGuestId);
+    registerGuest(await prisma.guest.findUnique({ where: { ownerId: dbOnlyGuestId } }));
     const baseline = await counts();
     const run = writeCase("db-only-owner", {
       "qa.json": [
@@ -521,7 +642,7 @@ try {
           description: "probe",
           tech: [],
           repo: "not a url",
-          demo: "https://example.com bad",
+          demo: "https://example.com:bad",
         },
       ],
       "contact-submissions.json": [
@@ -539,19 +660,29 @@ try {
           message: "probe",
           submittedAt: "2026-12-08T00:00:00.000Z",
         },
+        {
+          id: 8033,
+          name: "Conflict Suite 3",
+          email: "a<>@example.com",
+          message: "probe",
+          submittedAt: "2026-12-08T00:00:00.000Z",
+        },
       ],
     });
     check("I1: import completes with warnings (exit 0)", run.status.code === 0, `exit ${run.status.code}`);
     check("I2: warns about the malformed link", /not a valid http\(s\) URL/i.test(run.status.out));
     check("I3: warns about the malformed email", /not a valid email address/i.test(run.status.out));
-    check("I4: link with a space rejected", /"https:\/\/example\.com bad" is not a valid/.test(run.status.out));
+    check("I4: invalid port rejected", /"https:\/\/example\.com:bad" is not a valid/.test(run.status.out));
     check("I5: punctuated domain label rejected", /"x@y\.!" is not a valid/.test(run.status.out));
+    check("I5b: angle-bracket local part rejected", /"a<>@example\.com" is not a valid/.test(run.status.out));
     const project = await prisma.project.findUnique({ where: { id: 8030 } });
     check("I6: malformed-link project not created", project === null);
     const contact = await prisma.contactSubmission.findUnique({ where: { id: 8031 } });
     check("I7: malformed-email contact not created", contact === null);
     const contact2 = await prisma.contactSubmission.findUnique({ where: { id: 8032 } });
     check("I8: x@y.! contact not created", contact2 === null);
+    const contact3 = await prisma.contactSubmission.findUnique({ where: { id: 8033 } });
+    check("I8b: a<>@ contact not created", contact3 === null);
     check("I9: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
   }
 

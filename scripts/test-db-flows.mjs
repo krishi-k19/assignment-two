@@ -120,6 +120,17 @@ async function main() {
       JSON.stringify(punctuated.json)
     );
 
+    const angleLocal = await call("/api/contacts", "POST", {
+      name: "DB Flow Probe",
+      email: "a<>@example.com",
+      message: "Bad local part probe.",
+    });
+    check(
+      "email with angle brackets in local part -> 400 + DB untouched",
+      angleLocal.status === 400 && angleLocal.json?.errors?.email && (await prisma.contactSubmission.count()) === afterValid,
+      JSON.stringify(angleLocal.json)
+    );
+
     const unauth = await call(`/api/contacts/${valid.json.id}`, "PUT", { name: "x", email: "x@y.com", message: "hijack" });
     check("unauthenticated contact edit -> 401", unauth.status === 401, String(unauth.status));
 
@@ -246,12 +257,25 @@ async function main() {
       tagline: "probe",
       description: "Malformed link probe.",
       repo: "not a url",
-      demo: "https://example.com bad",
+      demo: "https://example.com:bad",
     }, { admin: true });
     check(
-      "malformed project links (incl. trailing text) -> 400 + DB untouched",
+      "malformed project links (invalid port) -> 400 + DB untouched",
       badLink.status === 400 && badLink.json?.errors?.repo && badLink.json?.errors?.demo && (await prisma.project.count()) === projectCountBeforeBadLink,
       JSON.stringify(badLink.json)
+    );
+
+    const localhostProject = await call("/api/projects", "POST", {
+      title: "DB Flow Localhost",
+      tagline: "probe",
+      description: "Localhost link probe.",
+      repo: "http://localhost:3000/repo",
+      demo: "http://localhost:3000",
+    }, { admin: true });
+    check(
+      "valid localhost links -> 201",
+      localhostProject.status === 201 && localhostProject.json?.slug,
+      JSON.stringify(localhostProject.json)
     );
 
     const oversizedSlug = await call(`/api/projects/${created.json.id}`, "PUT", {
@@ -275,7 +299,7 @@ async function main() {
     }, { admin: true });
     check("project PUT updates row", updated.status === 200 && updated.json?.project?.title === "DB Flow Project Edited");
 
-    for (const id of [created.json.id, ...raceRows.map((r) => r.id)]) {
+    for (const id of [created.json.id, localhostProject.json?.id, ...raceRows.map((r) => r.id)]) {
       await prisma.project.delete({ where: { id } }).catch(() => {});
     }
     check("project cleanup restores count", (await prisma.project.count()) === before);
