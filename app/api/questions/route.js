@@ -26,7 +26,17 @@ function shapeListItem(question, viewer) {
 }
 
 export async function GET(request) {
-  const viewer = await resolveViewer(request);
+  // The visitor lookup touches the database — a failure here must return
+  // JSON, not an HTML error page.
+  let viewer;
+  try {
+    viewer = await resolveViewer(request);
+  } catch {
+    return Response.json(
+      { error: "Could not verify your identity. Please try again." },
+      { status: 500, headers: NO_STORE }
+    );
+  }
   try {
     const questions = await listQuestions();
     return Response.json(
@@ -53,12 +63,6 @@ export async function POST(request) {
   } catch {
     return Response.json(
       { error: "Request body must be valid JSON." },
-      { status: 400 }
-    );
-  }
-  if (!isJsonObject(body)) {
-    return Response.json(
-      { error: "Request body must be a JSON object." },
       { status: 400 }
     );
   }

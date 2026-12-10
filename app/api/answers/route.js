@@ -28,7 +28,17 @@ export async function GET(request) {
       { status: 400 }
     );
   }
-  const viewer = await resolveViewer(request);
+  // The visitor lookup touches the database — a failure here must return
+  // JSON, not an HTML error page.
+  let viewer;
+  try {
+    viewer = await resolveViewer(request);
+  } catch {
+    return Response.json(
+      { error: "Could not verify your identity. Please try again." },
+      { status: 500, headers: NO_STORE }
+    );
+  }
   try {
     const questions = await listQuestions();
     const question = questions.find((item) => item.id === questionId);

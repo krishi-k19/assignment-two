@@ -163,6 +163,8 @@ function validateGuestCredentials(guest) {
 
 // Same rules as lib/contactStore.js — a contact submission with a
 // malformed email is rejected by the API, so the import refuses it too.
+const DOMAIN_LABEL_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+
 function isValidContactEmail(value) {
   if (/\s/.test(value)) {
     return false;
@@ -179,11 +181,12 @@ function isValidContactEmail(value) {
   if (labels.length < 2) {
     return false;
   }
-  return labels.every((label) => label.length > 0);
+  return labels.every((label) => DOMAIN_LABEL_PATTERN.test(label));
 }
 
-// Same rules as lib/projectStore.js — malformed links never render.
-const URL_PATTERN = /^https?:\/\/\S+\.\S+/i;
+// Anchored at BOTH ends — "https://example.com bad" must not pass by
+// matching a well-formed prefix.
+const URL_PATTERN = /^https?:\/\/\S+\.\S+$/i;
 
 function prepareContentRows(rows, label, { withDates = false } = {}) {
   const prepared = [];
@@ -244,7 +247,6 @@ async function main() {
         warnings.push(
           `Project ${project.id} skipped: ${field} link ${JSON.stringify(value)} is not a valid http(s) URL.`
         );
-        break;
       }
     }
   }
@@ -255,10 +257,11 @@ async function main() {
 
   const runImport = async (db) => {
     // ---- Ownership pre-validation (runs before ANY write, both modes) ----
-    // Every ownerId on a question/answer must resolve to a guest that is
-    // either in this import or already in the database (a previous run's
-    // import or the curator). Otherwise the import fails — ownership is
-    // never silently reassigned to a fabricated guest.
+    // Every ownerId on a question/answer must resolve to a guest in THIS
+    // import (whose recovery credentials were validated) or to the curator
+    // (ownerId 0). A guest that exists only in the database proves nothing
+    // — the import carries no credentials to compare, so ownership cannot
+    // be verified and the import fails instead of guessing.
     const ownerIds = [
       ...new Set(
         [...questions, ...answers].map((row) => row[GUEST_ID_FIELD])
@@ -269,15 +272,11 @@ async function main() {
       if (ownerId === 0 || guestIds.has(ownerId)) {
         continue;
       }
-      if (await db.guest.findUnique({ where: { [GUEST_ID_FIELD]: ownerId } })) {
-        continue;
-      }
       missingOwners.push(ownerId);
     }
     if (missingOwners.length > 0) {
       throw new Error(
-        `qa.json references guest ${GUEST_ID_FIELD}s that are neither in guests.json nor in the database: ${missingOwners.join(", ")}. ` +
-          "Import aborted — fix the data instead of guessing who owns these posts."
+        `qa.json references guest ${GUEST_ID_FIELD}s that are not in guests.json (${missingOwners.join(", ")}). Ownership cannot be proven for guests missing from the import — import aborted. Add the guest (with valid recovery credentials) to guests.json or fix the ownerId.`
       );
     }
 
@@ -464,11 +463,33 @@ async function main() {
     }
 
     // ---- 5. Bump every id sequence past the imported ids ----
+    // GREATEST includes the sequence's CURRENT position: if rows above the
+    // remaining max were deleted, a plain max-id setval would move the
+    // counter backwards and future inserts could reuse ids that are still
+    // referenced elsewhere. The counter never moves backwards.
     if (!dryRun) {
       for (const table of ["Guest", "Question", "Answer", "Project", "BlogPost", "ContactSubmission"]) {
         const idColumn = table === "Guest" ? "ownerId" : "id";
+        const seqRows = await db.$queryRawUnsafe(
+          `SELECT pg_get_serial_sequence('"${table}"', '${idColumn}') AS seq`
+        );
+        const seqName = seqRows[0]?.seq;
+        if (!seqName) {
+          continue;
+        }
+        const state = await db.$queryRawUnsafe(
+          `SELECT last_value, is_called FROM ${seqName}`
+        );
+        const lastValue = Number(state[0]?.last_value ?? 1);
+        const isCalled = Boolean(state[0]?.is_called);
+        const maxRows = await db.$queryRawUnsafe(
+          `SELECT COALESCE(MAX("${idColumn}"), 0) AS max_id FROM "${table}"`
+        );
+        const maxId = Number(maxRows[0]?.max_id ?? 0);
+        const current = isCalled ? lastValue : lastValue - 1;
+        const target = Math.max(maxId, current, 1);
         await db.$executeRawUnsafe(
-          `SELECT setval(pg_get_serial_sequence('"${table}"', '${idColumn}'), GREATEST((SELECT COALESCE(MAX("${idColumn}"), 0) FROM "${table}"), 1))`
+          `SELECT setval('${seqName}'::regclass, ${target}, true)`
         );
       }
     }

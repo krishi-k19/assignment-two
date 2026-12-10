@@ -109,6 +109,17 @@ async function main() {
     const stored = await prisma.contactSubmission.findUnique({ where: { id: valid.json?.id } });
     check("stored row has correct fields", stored?.name === "DB Flow Probe" && stored?.email === "dbflow@example.com");
 
+    const punctuated = await call("/api/contacts", "POST", {
+      name: "DB Flow Probe",
+      email: "x@y.!",
+      message: "Bad label probe.",
+    });
+    check(
+      "email with a punctuated domain label -> 400 + DB untouched",
+      punctuated.status === 400 && punctuated.json?.errors?.email && (await prisma.contactSubmission.count()) === afterValid,
+      JSON.stringify(punctuated.json)
+    );
+
     const unauth = await call(`/api/contacts/${valid.json.id}`, "PUT", { name: "x", email: "x@y.com", message: "hijack" });
     check("unauthenticated contact edit -> 401", unauth.status === 401, String(unauth.status));
 
@@ -235,10 +246,10 @@ async function main() {
       tagline: "probe",
       description: "Malformed link probe.",
       repo: "not a url",
-      demo: "javascript:alert(1)",
+      demo: "https://example.com bad",
     }, { admin: true });
     check(
-      "malformed project links -> 400 + DB untouched",
+      "malformed project links (incl. trailing text) -> 400 + DB untouched",
       badLink.status === 400 && badLink.json?.errors?.repo && badLink.json?.errors?.demo && (await prisma.project.count()) === projectCountBeforeBadLink,
       JSON.stringify(badLink.json)
     );

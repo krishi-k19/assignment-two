@@ -200,6 +200,49 @@ try {
   });
   created.answerIds.push(T.answer);
 
+  // A decoy that mimics "probe" content but was NOT created by this
+  // suite's importer cases — cleanup must leave it completely alone.
+  await prisma.question.deleteMany({
+    where: { id: 8098, title: { startsWith: "Foreign probe decoy" } },
+  });
+  await prisma.guest.deleteMany({
+    where: { ownerId: 8099, guestName: { startsWith: "conflict-suite-DECOY" } },
+  });
+  await prisma.guest.create({
+    data: {
+      ownerId: 8099,
+      guestName: "conflict-suite-DECOY-foreign",
+      credentialHashes: ["dead0000dead0000dead0000dead0000dead0000dead0000dead0000dead0000"],
+    },
+  });
+  await prisma.question.create({
+    data: {
+      id: 8098,
+      title: "Foreign probe decoy row",
+      details: "probe",
+      topic: "probe",
+      ownerId: 8099,
+    },
+  });
+
+  // Position = the next id the Guest sequence will hand out.
+  const guestSeqNext = async () => {
+    const nameRows = await prisma.$queryRawUnsafe(
+      `SELECT pg_get_serial_sequence('"Guest"', 'ownerId') AS seq`
+    );
+    const seqName = nameRows[0]?.seq;
+    if (!seqName) {
+      return null;
+    }
+    const state = await prisma.$queryRawUnsafe(
+      `SELECT last_value, is_called FROM ${seqName}`
+    );
+    const lastValue = Number(state[0]?.last_value ?? 1);
+    const isCalled = Boolean(state[0]?.is_called);
+    return isCalled ? lastValue + 1 : lastValue;
+  };
+  const seqAtStart = await guestSeqNext();
+
   const before = await counts();
 
   // ---- A. same name, no credential overlap -> ABORT ----
@@ -244,8 +287,7 @@ try {
           answers: [],
         },
       ],
-    });
-    check("B1: import aborts (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
+    });    check("B1: import aborts (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
     const question = await prisma.question.findUnique({ where: { id: T.question } });
     check("B2: fixture question untouched", question?.title === "Conflict suite question");
     check("B3: imposter question not created", !(await prisma.question.findUnique({ where: { id: 8010 } })));
@@ -255,6 +297,13 @@ try {
   // ---- C. same title, different details/topic -> answer NOT attached ----
   {
     const run = writeCase("question-same-title", {
+      "guests.json": [
+        {
+          ownerId: T.guest,
+          guestName: "conflict-suite-original",
+          credentialHashes: [HASH_A],
+        },
+      ],
       "qa.json": [
         {
           id: T.question,
@@ -341,6 +390,43 @@ try {
     check("E1: import aborts (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
     check("E2: message names the missing owner", /references guest/i.test(run.status.out));
     check("E3: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
+  }
+
+  // ---- E2. owner exists ONLY in the database (not in the import) -> ABORT ----
+  // Even a perfectly matching existing guest proves nothing: the import
+  // carries no recovery credentials to compare against it.
+  {
+    const dbOnlyGuestId = 8012;
+    await prisma.guest.create({
+      data: {
+        ownerId: dbOnlyGuestId,
+        guestName: "conflict-suite-dbonly",
+        credentialHashes: ["beef0000beef0000beef0000beef0000beef0000beef0000beef0000beef0000"],
+      },
+    });
+    created.guestIds.push(dbOnlyGuestId);
+    const baseline = await counts();
+    const run = writeCase("db-only-owner", {
+      "qa.json": [
+        {
+          id: 8013,
+          ownerId: dbOnlyGuestId,
+          title: "Conflict suite db-only owner",
+          details: "probe",
+          topic: "probe",
+          createdAt: "2026-12-08T00:00:00.000Z",
+          answers: [],
+        },
+      ],
+    });
+    check("E2a: import aborts (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
+    check(
+      "E2b: message says ownership cannot be proven",
+      /ownership cannot be proven/i.test(run.status.out)
+    );
+    const question = await prisma.question.findUnique({ where: { id: 8013 } });
+    check("E2c: question not created", question === null);
+    check("E2d: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
   }
 
   // ---- F. rerun with credential overlap -> same visitor, all skipped ----
@@ -435,7 +521,7 @@ try {
           description: "probe",
           tech: [],
           repo: "not a url",
-          demo: "https://example.com/demo",
+          demo: "https://example.com bad",
         },
       ],
       "contact-submissions.json": [
@@ -446,16 +532,42 @@ try {
           message: "probe",
           submittedAt: "2026-12-08T00:00:00.000Z",
         },
+        {
+          id: 8032,
+          name: "Conflict Suite 2",
+          email: "x@y.!",
+          message: "probe",
+          submittedAt: "2026-12-08T00:00:00.000Z",
+        },
       ],
     });
     check("I1: import completes with warnings (exit 0)", run.status.code === 0, `exit ${run.status.code}`);
     check("I2: warns about the malformed link", /not a valid http\(s\) URL/i.test(run.status.out));
     check("I3: warns about the malformed email", /not a valid email address/i.test(run.status.out));
+    check("I4: link with a space rejected", /"https:\/\/example\.com bad" is not a valid/.test(run.status.out));
+    check("I5: punctuated domain label rejected", /"x@y\.!" is not a valid/.test(run.status.out));
     const project = await prisma.project.findUnique({ where: { id: 8030 } });
-    check("I4: malformed-link project not created", project === null);
+    check("I6: malformed-link project not created", project === null);
     const contact = await prisma.contactSubmission.findUnique({ where: { id: 8031 } });
-    check("I5: malformed-email contact not created", contact === null);
-    check("I6: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
+    check("I7: malformed-email contact not created", contact === null);
+    const contact2 = await prisma.contactSubmission.findUnique({ where: { id: 8032 } });
+    check("I8: x@y.! contact not created", contact2 === null);
+    check("I9: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
+  }
+
+  // ---- J. cleanup safety: decoy "probe" rows and sequences survive ----
+  {
+    const seqNow = await guestSeqNext();
+    check(
+      "J1: Guest sequence never moved backwards",
+      seqNow === null || seqNow >= (seqAtStart ?? 0),
+      `start ${seqAtStart} -> now ${seqNow}`
+    );
+    check(
+      "J2: Guest sequence advanced past every suite id",
+      seqNow === null || seqNow > Math.max(T.guest, T.renameGuest),
+      `next ${seqNow}`
+    );
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
@@ -465,5 +577,21 @@ try {
   console.log(
     `cleanup: removed ${removed.guests} suite-owned guest(s), ${removed.questions} question(s), ${removed.answers} answer(s) — no other rows touched`
   );
+  const decoyGuest = await prisma.guest.findUnique({ where: { ownerId: 8099 } });
+  const decoyQuestion = await prisma.question.findUnique({ where: { id: 8098 } });
+  if (decoyGuest && decoyQuestion) {
+    console.log("cleanup safety: decoy foreign probe rows SURVIVED cleanup");
+  } else {
+    console.log("FAIL - cleanup deleted rows it did not create (decoy gone)");
+    process.exitCode = 1;
+  }
+  // The decoy is suite-created too — remove it now that the safety check
+  // is done (signature-guarded, like every other cleanup).
+  await prisma.question.deleteMany({
+    where: { id: 8098, title: { startsWith: "Foreign probe decoy" } },
+  });
+  await prisma.guest.deleteMany({
+    where: { ownerId: 8099, guestName: { startsWith: "conflict-suite-DECOY" } },
+  });
   await prisma.$disconnect();
 }

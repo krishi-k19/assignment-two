@@ -172,6 +172,7 @@ Same contract as section E; both endpoints write the same table. Concurrency row
 | P3 | Real import | `npm.cmd run db:import-json` | `data/*.json` imported preserving ids + guest `ownerId`s; **rerun skips everything**; name taken by another guest → import renamed, never merged | 0 |
 | P3b | Guest id conflict | import where a guest id already exists but shares **no credential hash** (even with the same name) | import ABORTS loudly ("identity unclear") — no posts handed to a stranger; DB unchanged | 1 |
 | P3c | Question id conflict | import where a question id already exists with **different content** (even with the same title) | question kept (admin edits win); its new answers are **NOT attached** (warning); DB unchanged | 0 |
+| P3d | DB-only owner | qa.json row owned by a guest that exists in the DB but is **absent from the import** | import ABORTS — ownership cannot be proven without the guest's recovery credentials; DB unchanged | 1 |
 | P4 | Missing guest | qa.json row referencing a guest absent from guests.json | import FAILS loudly (except curator `ownerId 0`) — no fabricated ownership | 1 |
 | P5 | Reset guard | `npm.cmd run db:reset` | destructive warning; requires typing `RESET`; refuses non-TTY without `--yes` | — |
 | P6 | Image build | `docker compose up -d --build` | image builds without a running DB; app container runs `migrate deploy` then serves | 200 |

@@ -69,16 +69,18 @@
   9000+, one transaction, never reads `data/*.json`).
 - `scripts/import-json-to-db.mjs` — one-time REAL-data importer: guests
   first keyed by exact `ownerId`, then questions/answers/projects/posts/
-  contacts with explicit ids; missing referenced guests FAIL the import
-  (except curator `ownerId 0`); an existing guest id is accepted ONLY with
-  credential-hash overlap (matching names prove nothing) — no overlap
-  aborts the import so posts are never handed to a stranger; a question id
-  that already exists with different content is kept (admin edits win) and
-  its new answers are NOT attached; conflicting slugs/names are renamed or
-  skipped with a warning, never merged; sequence bumps via `setval`; one
-  transaction; `--dry-run` writes nothing; `--dir` / `IMPORT_DIR` env for
-  alternate sources (containers, conflict tests via
-  `scripts/test-import-conflicts.mjs`).
+  contacts with explicit ids; every question/answer owner must be in the
+  import (with well-formed sha256 recovery credentials) or be the curator
+  `ownerId 0` — a guest that exists only in the DB proves nothing and
+  FAILS the import; an existing guest id is accepted ONLY with
+  credential-hash overlap (matching names prove nothing); a question id
+  that already exists with different content is kept (admin edits win)
+  and its new answers are NOT attached; conflicting slugs/names are
+  renamed or skipped with a warning, never merged; sequence bumps via
+  `setval` NEVER move a counter backwards (GREATEST of max id and the
+  sequence's current position); one transaction; `--dry-run` writes
+  nothing; `--dir` / `IMPORT_DIR` env for alternate sources (containers,
+  conflict tests via `scripts/test-import-conflicts.mjs`).
 - `lib/contactStore.js` — contact validation + `ContactSubmission` CRUD.
 - `lib/auth.js` — two equivalent credentials paths: **HTTP Basic Auth**
   (verifies the `Authorization` header against `ADMIN_USERNAME` + scrypt

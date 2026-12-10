@@ -145,11 +145,31 @@ async function runSeed(db) {
   }
 
   // Keep every sequence past the seeded ids so future inserts never
-  // collide with demo rows. (Guest's PK is ownerId, not id.)
+  // collide with demo rows. GREATEST includes the sequence's CURRENT
+  // position: the counter never moves backwards, so ids of rows that were
+  // deleted earlier are never silently reused. (Guest's PK is ownerId.)
   for (const table of ["Guest", "Question", "Answer", "Project", "BlogPost", "ContactSubmission"]) {
     const idColumn = table === "Guest" ? "ownerId" : "id";
+    const seqRows = await db.$queryRawUnsafe(
+      `SELECT pg_get_serial_sequence('"${table}"', '${idColumn}') AS seq`
+    );
+    const seqName = seqRows[0]?.seq;
+    if (!seqName) {
+      continue;
+    }
+    const state = await db.$queryRawUnsafe(
+      `SELECT last_value, is_called FROM ${seqName}`
+    );
+    const lastValue = Number(state[0]?.last_value ?? 1);
+    const isCalled = Boolean(state[0]?.is_called);
+    const maxRows = await db.$queryRawUnsafe(
+      `SELECT COALESCE(MAX("${idColumn}"), 0) AS max_id FROM "${table}"`
+    );
+    const maxId = Number(maxRows[0]?.max_id ?? 0);
+    const current = isCalled ? lastValue : lastValue - 1;
+    const target = Math.max(maxId, current, 1);
     await db.$executeRawUnsafe(
-      `SELECT setval(pg_get_serial_sequence('"${table}"', '${idColumn}'), GREATEST((SELECT COALESCE(MAX("${idColumn}"), 0) FROM "${table}"), 1))`
+      `SELECT setval('${seqName}'::regclass, ${target}, true)`
     );
   }
 

@@ -143,6 +143,9 @@ export default function QuestionOwnerActions({ question, onChanged }) {
             }
             className={inputClass}
           />
+          {fieldErrors.details && (
+            <p className={fieldErrorClass}>{fieldErrors.details}</p>
+          )}
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor={`q-edit-topic-${question.id}`} className="text-sm font-medium">
@@ -157,6 +160,9 @@ export default function QuestionOwnerActions({ question, onChanged }) {
             }
             className={inputClass}
           />
+          {fieldErrors.topic && (
+            <p className={fieldErrorClass}>{fieldErrors.topic}</p>
+          )}
         </div>
         {formError && <p className={formErrorClass}>{formError}</p>}
         <div className="flex gap-3">

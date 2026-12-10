@@ -17,6 +17,10 @@ export function useDraftForm(draftKey, emptyValues) {
   const [lastSaved, setLastSaved] = useState(emptyValues);
   const timerRef = useRef(null);
   const publishedRef = useRef(false);
+  // Tracks which draft key the current values belong to. When the key
+  // changes (e.g. navigating between questions reuses the component), the
+  // old values must never be saved under the new key.
+  const activeKeyRef = useRef(draftKey);
   const valuesRef = useRef(values);
   const lastSavedJsonRef = useRef(JSON.stringify(emptyValues));
   const failedClearJsonRef = useRef(null);
@@ -26,6 +30,19 @@ export function useDraftForm(draftKey, emptyValues) {
   }, [values]);
 
   useEffect(() => {
+    if (activeKeyRef.current !== draftKey) {
+      // Key switched: empty the form SYNCHRONOUSLY so the autosave can
+      // never persist the previous key's text under the new key, then
+      // rehydrate from the new key's stored draft below.
+      activeKeyRef.current = draftKey;
+      publishedRef.current = false;
+      lastSavedJsonRef.current = JSON.stringify(emptyValuesRef.current);
+      setValues({ ...emptyValuesRef.current });
+      setLastSaved({ ...emptyValuesRef.current });
+      setSavedAt(null);
+      setSaveFailed(false);
+      setRestored(false);
+    }
     const timer = setTimeout(() => {
       if (publishedRef.current) {
         setHydrated(true);
@@ -71,6 +88,10 @@ export function useDraftForm(draftKey, emptyValues) {
 
   const saveNow = useCallback(() => {
     if (publishedRef.current) {
+      return;
+    }
+    if (activeKeyRef.current !== draftKey) {
+      // A key switch is in flight — never save stale values.
       return;
     }
     const current = valuesRef.current;
@@ -202,9 +223,15 @@ export function useDraftForm(draftKey, emptyValues) {
           setSaveFailed(true);
         }
       } else {
+        // Nothing typed since the failed clear: the stored draft is gone,
+        // so the form must show empty values too — otherwise a refresh
+        // would resurrect nothing, but the visible text and storage
+        // disagree until the next keystroke.
         lastSavedJsonRef.current = JSON.stringify(emptyValuesRef.current);
         setLastSaved({ ...emptyValuesRef.current });
+        setValues({ ...emptyValuesRef.current });
         setSavedAt(null);
+        setRestored(false);
       }
     }
     return removed;
