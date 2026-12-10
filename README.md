@@ -104,9 +104,14 @@ one-time import source and are **never baked into the image** (see
 - Seed (`prisma db seed`) and the real-data importer (`npm run
   db:import-json`) are **insert-if-absent**: reruns skip existing rows, so
   admin edits are never overwritten, and both preserve guest `ownerId`s so
-  Q&A ownership cannot be mixed. Conflicting identities (a slug or guest
-  name already taken by a different row) are skipped with a warning, never
-  merged. Seed examples are self-contained demo content with ids in the
+  Q&A ownership cannot be mixed. Identity is verified before anything is
+  imported: a guest id that already exists must share a credential hash
+  with the import (matching names prove nothing) — if it does not, the
+  import aborts rather than handing posts to a stranger. A question id
+  that already exists with different content is kept (admin edits win) and
+  its new answers are not attached; a slug or guest name already taken by
+  a different row is skipped or renamed with a warning, never merged.
+  Seed examples are self-contained demo content with ids in the
   9000+ range — separate from real imports by construction.
 - Private JSON reaches the importer without image layers seeing it: copy
   `data/` into the running container as a temp dir and import from there:
@@ -147,7 +152,9 @@ UI (Next.js partial prerendering behavior under `cacheComponents`).
   `endpoint="/api/contact"`.
 - Both routes delegate to one handler ([lib/contactRoute.js](lib/contactRoute.js))
   and insert into the **same `ContactSubmission` table**, with ids assigned
-  by the Postgres sequence (only committed inserts consume an id).
+  by the Postgres sequence. Invalid input is rejected before any insert and
+  never touches the sequence; a storage failure mid-insert can leave a
+  gap (Postgres sequences do not roll back), but ids are never reused.
 - Validation ([lib/contactStore.js](lib/contactStore.js)), currently
   implemented:
   - **Name / message** — must be strings; rejected only when blank after
@@ -163,7 +170,8 @@ UI (Next.js partial prerendering behavior under `cacheComponents`).
 - Field errors return `400 { "errors": { field: message } }` and render
   inline under each input; a valid submit returns `201` and shows the
   success panel. A rejected or failed request leaves the table unchanged
-  (no row, no consumed id — verified by row counts in `test-db-flows.mjs`).
+  (no row — invalid input never reaches the database; verified by row
+  counts in `test-db-flows.mjs`).
 - Concurrent submissions are safe at the database level: Postgres sequences
   hand out unique ids atomically.
 

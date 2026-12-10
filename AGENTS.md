@@ -70,14 +70,15 @@
 - `scripts/import-json-to-db.mjs` — one-time REAL-data importer: guests
   first keyed by exact `ownerId`, then questions/answers/projects/posts/
   contacts with explicit ids; missing referenced guests FAIL the import
-  (except curator `ownerId 0`); a guest id that already exists as a
-  DIFFERENT person aborts the import (posts are never handed to a
-  stranger); a question id that already exists as a DIFFERENT question is
-  kept (admin edits win) and its new answers are NOT attached; conflicting
-  slugs/names are renamed or skipped with a warning, never merged;
-  sequence bumps via `setval`; one transaction; `--dry-run` writes
-  nothing; `--dir` / `IMPORT_DIR` env for alternate sources (containers,
-  conflict tests via `scripts/test-import-conflicts.mjs`).
+  (except curator `ownerId 0`); an existing guest id is accepted ONLY with
+  credential-hash overlap (matching names prove nothing) — no overlap
+  aborts the import so posts are never handed to a stranger; a question id
+  that already exists with different content is kept (admin edits win) and
+  its new answers are NOT attached; conflicting slugs/names are renamed or
+  skipped with a warning, never merged; sequence bumps via `setval`; one
+  transaction; `--dry-run` writes nothing; `--dir` / `IMPORT_DIR` env for
+  alternate sources (containers, conflict tests via
+  `scripts/test-import-conflicts.mjs`).
 - `lib/contactStore.js` — contact validation + `ContactSubmission` CRUD.
 - `lib/auth.js` — two equivalent credentials paths: **HTTP Basic Auth**
   (verifies the `Authorization` header against `ADMIN_USERNAME` + scrypt
@@ -202,7 +203,9 @@
   comes from the owning `Guest` — never store or return a stale copy.
 - Seed (`prisma/seed.js`) and import (`scripts/import-json-to-db.mjs`) are
   insert-if-absent and must never overwrite admin edits or merge guest
-  identities; imports with missing referenced guests must FAIL, not stub.
+  identities; existing guest ids are accepted only with credential-hash
+  overlap (unclear identity aborts the import); imports with missing
+  referenced guests must FAIL, not stub.
 - Expected errors return concise JSON error messages with correct status
   codes (`400` invalid input, `404` unknown slug, `500` storage failure) —
   never a raw stack trace in the response body.

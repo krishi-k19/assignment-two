@@ -154,10 +154,6 @@ function prepareContentRows(rows, label, { withDates = false } = {}) {
   return prepared;
 }
 
-function escapeRegex(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 async function main() {
   console.log(`Importing from: ${dataDir}${dryRun ? " (dry run — read-only validation)" : ""}`);
 
@@ -227,24 +223,38 @@ async function main() {
       );
     }
 
+    // Identity pre-validation for guests that already exist (before ANY
+    // write): the DB guest and the import guest must share a credential
+    // hash — matching names prove nothing (names are cosmetic and get
+    // renamed on collision). ownerId 0 is the reserved curator identity
+    // and is exempt (it is created on demand with no credentials).
+    for (const guest of guests) {
+      if (guest.id === 0) {
+        continue;
+      }
+      const existing = await db.guest.findUnique({
+        where: { [GUEST_ID_FIELD]: guest.id },
+      });
+      if (!existing) {
+        continue;
+      }
+      const overlap = guest.credentialHashes.filter((hash) =>
+        existing.credentialHashes.includes(hash)
+      );
+      if (overlap.length === 0) {
+        throw new Error(
+          `Import aborted: guest ${GUEST_ID_FIELD} ${guest.id} — identity unclear. The database guest ("${existing.guestName}") shares no credential hash with the import ("${guest.guestName}"); matching names do not prove it is the same visitor. Refusing to hand the imported posts to the existing guest.`
+        );
+      }
+    }
+
     // ---- 1. Guests first (identity anchors) ----
     for (const guest of guests) {
       const existing = await db.guest.findUnique({
         where: { [GUEST_ID_FIELD]: guest.id },
       });
       if (existing) {
-        // Already imported by an earlier run? The rename pattern marks
-        // guests this importer renamed (name taken by someone else).
-        const renamePattern = new RegExp(
-          `^${escapeRegex(guest.guestName)}-imported-\\d+$`
-        );
-        if (existing.guestName !== guest.guestName && !renamePattern.test(existing.guestName)) {
-          // The ID belongs to a DIFFERENT person. Importing the posts
-          // would hand them to a stranger — stop the whole import.
-          throw new Error(
-            `Import aborted: guest ${GUEST_ID_FIELD} ${guest.id} already exists in the database as "${existing.guestName}", but the import says "${guest.guestName}". These are different people — refusing to give the imported posts to the existing guest.`
-          );
-        }
+        // Same visitor (credential overlap proven above) — skip.
         counts.Guest.skipped += 1;
         continue;
       }
@@ -256,7 +266,7 @@ async function main() {
           break;
         }
         // Name taken by a DIFFERENT guest: rename the import (identity =
-        // ownerId; the name is cosmetic). Never merge the two guests.
+        // ownerId + credentials; the name is cosmetic). Never merge.
         suffix += 1;
         guestName = `${guest.guestName}-imported-${suffix}`;
         warnings.push(
@@ -299,18 +309,24 @@ async function main() {
     }
 
     // ---- 3. Q&A: questions then their answers, ids preserved ----
-    // A question id that already exists is skipped (admin edits win), but
-    // its identity is checked: if the database question is a DIFFERENT
-    // question (title differs from the import), new answers from this
-    // import are NOT attached to it.
+    // A question id that already exists is skipped (admin edits win), but its identity is
+    // corroborated on ALL fields (title + details + topic + owner):
+    // matching titles alone prove nothing. If anything differs, the
+    // database question is a DIFFERENT question as far as this import can
+    // tell — new answers from the import are NOT attached to it.
     const trustedQuestionIds = new Set();
     for (const question of questions) {
       const existing = await db.question.findUnique({ where: { id: question.id } });
       if (existing) {
         counts.Question.skipped += 1;
-        if (existing.title !== question.title) {
+        const sameQuestion =
+          existing.title === question.title &&
+          existing.details === question.details &&
+          existing.topic === question.topic &&
+          existing[GUEST_ID_FIELD] === question[GUEST_ID_FIELD];
+        if (!sameQuestion) {
           warnings.push(
-            `Question ${question.id} skipped: database title differs from the import ("${existing.title}" vs "${question.title}") — keeping the database (admin edits win).`
+            `Question ${question.id} skipped: the database question differs from the import (title/details/topic/owner) — keeping the database (admin edits win). Its new answers from this import will NOT be attached.`
           );
         } else {
           trustedQuestionIds.add(question.id);

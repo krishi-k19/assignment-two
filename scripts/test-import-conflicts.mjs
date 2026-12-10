@@ -1,33 +1,49 @@
 #!/usr/bin/env node
 /**
- * Import-conflict integration tests (separate test data, not data/*.json).
+ * Import-conflict integration tests — fully self-contained.
  *
- * Scenarios (against a database that already holds the real import):
- *   A. Guest id conflict  — dataset reuses an ownerId that exists in the
- *      DB as a DIFFERENT person -> import must ABORT and the DB must be
- *      untouched (no posts handed to a stranger).
- *   B. Question id conflict — dataset reuses a question id with a
- *      different title -> question kept (admin edits win), its new answer
- *      NOT attached; DB untouched.
- *   C. Name taken by another guest — imported guest renamed
- *      (<name>-imported-N), never merged; its questions keep the right owner.
- *   D. Missing owner — dataset referencing a guest in neither import nor DB
- *      -> import fails loudly.
- *   E. Rerun safety — a rerun of the same dataset skips everything.
+ * The suite creates its OWN fixtures (ids 8000-8099, below the seed id
+ * range so the importer's setval never bumps a sequence) and deletes ONLY
+ * the rows it created. Nothing from the real import or seed is touched,
+ * reused, or renamed.
  *
- * Requires DATABASE_URL (reads .env.local/.env) and runs the importer as a
- * child process with --dir scripts/test-data/<case>. Case C rows are
- * removed afterwards; every other case must leave the DB untouched.
+ * Scenarios:
+ *   A. Guest id, same name, no credential overlap -> import ABORTS
+ *      (matching names do not prove it is the same visitor).
+ *   B. Guest id, different name, no credential overlap -> import ABORTS.
+ *   C. Question id, same title, different details/topic -> question kept
+ *      (admin edits win) but its new answers are NOT attached
+ *      (matching titles do not prove it is the same question).
+ *   D. Name taken by another guest -> import renamed <name>-imported-N,
+ *      never merged; the probe question keeps the renamed owner.
+ *   E. Missing owner -> import fails loudly.
+ *   F. Rerun with credential overlap -> same visitor proven, all skipped.
+ *   G. Dry-run of a conflicting dataset aborts and writes nothing.
+ *
+ * Requires DATABASE_URL (reads .env.local/.env) and a migrated database.
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const DATA_DIR = join(__dirname, "test-data");
+
+// Fixed, safely-out-of-the-way ids owned by this suite.
+const T = {
+  guest: 8001,
+  question: 8002,
+  answer: 8003,
+  renameGuest: 8004,
+  renameQuestion: 8005,
+  orphanQuestion: 8006,
+};
+const HASH_A = "aaaa4444aaaa4444aaaa4444aaaa4444aaaa4444aaaa4444aaaa4444aaaa4444";
+const HASH_B = "bbbb4444bbbb4444bbbb4444bbbb4444bbbb4444bbbb4444bbbb4444bbbb4444";
+const HASH_C = "cccc4444cccc4444cccc4444cccc4444cccc4444cccc4444cccc4444cccc4444";
 
 let passed = 0;
 let failed = 0;
@@ -59,28 +75,32 @@ if (!PrismaClient) {
 }
 const prisma = new PrismaClient();
 
-const emptyDataset = {
-  "guests.json": [],
-  "qa.json": [],
-  "projects.json": [],
-  "blog-posts.json": [],
-  "contact-submissions.json": [],
-};
-const writeCase = (name, files) => {
+const writeCase = (name, files, { dryRun = false } = {}) => {
   const dir = join(DATA_DIR, name);
+  rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  const merged = { ...emptyDataset, ...files };
+  const merged = {
+    "guests.json": [],
+    "qa.json": [],
+    "projects.json": [],
+    "blog-posts.json": [],
+    "contact-submissions.json": [],
+    ...files,
+  };
   for (const [file, rows] of Object.entries(merged)) {
     writeFileSync(join(dir, file), `${JSON.stringify(rows, null, 2)}\n`);
   }
-  return dir;
+  return {
+    status: (() => {
+      const result = spawnSync(
+        process.execPath,
+        [join(ROOT, "scripts", "import-json-to-db.mjs"), "--dir", dir, ...(dryRun ? ["--dry-run"] : [])],
+        { cwd: ROOT, encoding: "utf8" }
+      );
+      return { code: result.status, out: result.stderr + result.stdout };
+    })(),
+  };
 };
-
-const runImporter = (dir) =>
-  spawnSync(process.execPath, [join(ROOT, "scripts", "import-json-to-db.mjs"), "--dir", dir], {
-    cwd: ROOT,
-    encoding: "utf8",
-  });
 
 const counts = async () => ({
   guests: await prisma.guest.count(),
@@ -90,40 +110,89 @@ const counts = async () => ({
   blogPosts: await prisma.blogPost.count(),
   contacts: await prisma.contactSubmission.count(),
 });
-const sameCounts = (a, b) => Object.keys(a).every((key) => a[key] === b[key]);
+
+// ---- fixtures owned (and cleaned up) by this suite ----
+const created = { guestIds: [], questionIds: [], answerIds: [] };
+const cleanup = async () => {
+  // The 8000-8099 range belongs to this suite — remove leftovers from a
+  // crashed previous run as well as this run's rows. Nothing else.
+  const guestIds = [...new Set([T.guest, T.renameGuest, ...created.guestIds])];
+  const questionIds = [...new Set([T.question, T.renameQuestion, T.orphanQuestion, 8010, 8011, ...created.questionIds])];
+  const answerIds = [...new Set([T.answer, 8011, ...created.answerIds])];
+  await prisma.answer.deleteMany({ where: { id: { in: answerIds } } });
+  await prisma.question.deleteMany({ where: { id: { in: questionIds } } });
+  await prisma.guest.deleteMany({ where: { ownerId: { in: guestIds } } });
+};
 
 try {
-  // Pick anchors from the CURRENT database (post real import).
-  const anchorGuest = await prisma.guest.findFirst({
-    where: { guestName: { not: { startsWith: "qa-" } } },
-  });
-  const anchorQuestion = await prisma.question.findFirst();
-  if (!anchorGuest || !anchorQuestion) {
-    console.error(
-      "Need imported data in the DB first: run npm.cmd run db:import-json, then this suite."
-    );
-    process.exit(1);
-  }
-  const before = await counts();
-  console.log(
-    `anchors: guest ${anchorGuest.ownerId} "${anchorGuest.guestName}", question ${anchorQuestion.id} "${anchorQuestion.title}"`
-  );
+  await cleanup(); // leftover from a crashed previous run, if any
 
-  // ---- Case A: guest id belongs to a different person -> ABORT ----
+  await prisma.guest.create({
+    data: {
+      ownerId: T.guest,
+      guestName: "conflict-suite-original",
+      credentialHashes: [HASH_A],
+    },
+  });
+  created.guestIds.push(T.guest);
+  await prisma.question.create({
+    data: {
+      id: T.question,
+      title: "Conflict suite question",
+      details: "Original details from the conflict suite.",
+      topic: "suite",
+      ownerId: T.guest,
+    },
+  });
+  created.questionIds.push(T.question);
+  await prisma.answer.create({
+    data: {
+      id: T.answer,
+      details: "Original answer from the conflict suite.",
+      questionId: T.question,
+      ownerId: T.guest,
+    },
+  });
+  created.answerIds.push(T.answer);
+
+  const before = await counts();
+
+  // ---- A. same name, no credential overlap -> ABORT ----
   {
-    const dir = writeCase("guest-id-conflict", {
+    const run = writeCase("guest-same-name", {
       "guests.json": [
         {
-          ownerId: anchorGuest.ownerId,
-          guestName: "totally-different-person",
-          credentialHashes: [],
+          ownerId: T.guest,
+          guestName: "conflict-suite-original",
+          credentialHashes: [HASH_B],
+        },
+      ],
+    });
+    check("A1: import aborts (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
+    check(
+      "A2: message says identity is unclear (names prove nothing)",
+      /identity unclear/i.test(run.status.out)
+    );
+    const guest = await prisma.guest.findUnique({ where: { ownerId: T.guest } });
+    check("A3: fixture guest untouched", guest?.guestName === "conflict-suite-original" && guest?.credentialHashes.length === 1 && guest?.credentialHashes[0] === HASH_A);
+    check("A4: nothing written", JSON.stringify(await counts()) === JSON.stringify(before));
+  }
+
+  // ---- B. different name, no credential overlap -> ABORT ----
+  {
+    const run = writeCase("guest-different-person", {
+      "guests.json": [
+        {
+          ownerId: T.guest,
+          guestName: "conflict-suite-imposter",
+          credentialHashes: [HASH_B],
         },
       ],
       "qa.json": [
         {
-          id: 501,
-          ownerId: anchorGuest.ownerId,
-          title: "Conflict probe question",
+          id: 8010,
+          ownerId: T.guest,
+          title: "Imposter probe",
           details: "probe",
           topic: "probe",
           createdAt: "2026-12-08T00:00:00.000Z",
@@ -131,72 +200,60 @@ try {
         },
       ],
     });
-    const result = runImporter(dir);
-    check("A1: import aborts (exit 1)", result.status === 1, `exit ${result.status}`);
-    check(
-      "A2: message names the conflict",
-      /already exists in the database as/i.test(result.stderr + result.stdout)
-    );
-    const guest = await prisma.guest.findUnique({ where: { ownerId: anchorGuest.ownerId } });
-    check("A3: existing guest identity unchanged", guest?.guestName === anchorGuest.guestName);
-    const after = await counts();
-    check("A4: nothing written", sameCounts(before, after));
+    check("B1: import aborts (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
+    const question = await prisma.question.findUnique({ where: { id: T.question } });
+    check("B2: fixture question untouched", question?.title === "Conflict suite question");
+    check("B3: imposter question not created", !(await prisma.question.findUnique({ where: { id: 8010 } })));
+    check("B4: nothing written", JSON.stringify(await counts()) === JSON.stringify(before));
   }
 
-  // ---- Case B: question id belongs to a different question ----
+  // ---- C. same title, different details/topic -> answer NOT attached ----
   {
-    const dir = writeCase("question-id-conflict", {
+    const run = writeCase("question-same-title", {
       "qa.json": [
         {
-          id: anchorQuestion.id,
-          ownerId: 0,
-          title: "A completely different title",
-          details: "probe",
-          topic: "probe",
+          id: T.question,
+          ownerId: T.guest,
+          title: "Conflict suite question",
+          details: "Edited details — is this really the same question?",
+          topic: "suite",
           createdAt: "2026-12-08T00:00:00.000Z",
           answers: [
             {
-              id: 902,
-              ownerId: 0,
-              details: "probe answer that must not attach",
+              id: 8011,
+              ownerId: T.guest,
+              details: "Probe answer that must not attach.",
               createdAt: "2026-12-08T00:00:00.000Z",
             },
           ],
         },
       ],
     });
-    const result = runImporter(dir);
-    check("B1: import completes with warnings (exit 0)", result.status === 0, `exit ${result.status}`);
+    check("C1: import completes with warnings (exit 0)", run.status.code === 0, `exit ${run.status.code}`);
+    check("C2: warns the answer was not attached", /NOT attached/i.test(run.status.out));
+    const question = await prisma.question.findUnique({ where: { id: T.question } });
     check(
-      "B2: warns that the answer was not attached",
-      /NOT attached/i.test(result.stderr + result.stdout)
+      "C3: fixture question keeps its original content",
+      question?.details === "Original details from the conflict suite."
     );
-    const question = await prisma.question.findUnique({ where: { id: anchorQuestion.id } });
-    check("B3: existing question untouched", question?.title === anchorQuestion.title);
-    const answers = await prisma.answer.findMany({ where: { questionId: anchorQuestion.id } });
-    check(
-      "B4: probe answer NOT attached",
-      !answers.some((a) => a.details.includes("probe answer"))
-    );
-    const after = await counts();
-    check("B5: nothing written", sameCounts(before, after));
+    check("C4: probe answer not created", !(await prisma.answer.findUnique({ where: { id: 8011 } })));
+    check("C5: nothing written", JSON.stringify(await counts()) === JSON.stringify(before));
   }
 
-  // ---- Case C: name taken by another guest -> rename, never merge ----
+  // ---- D. name taken by another guest -> rename, never merge ----
   {
-    const guestId = anchorGuest.ownerId + 500000;
-    const dir = writeCase("name-taken", {
+    const run = writeCase("name-taken", {
       "guests.json": [
         {
-          ownerId: guestId,
-          guestName: anchorGuest.guestName,
-          credentialHashes: [],
+          ownerId: T.renameGuest,
+          guestName: "conflict-suite-original",
+          credentialHashes: [HASH_C],
         },
       ],
       "qa.json": [
         {
-          id: 502,
-          ownerId: guestId,
+          id: T.renameQuestion,
+          ownerId: T.renameGuest,
           title: "Rename probe question",
           details: "probe",
           topic: "probe",
@@ -205,29 +262,28 @@ try {
         },
       ],
     });
-    const result = runImporter(dir);
-    check("C1: import succeeds (exit 0)", result.status === 0, `exit ${result.status}`);
-    check("C2: rename warning printed", /renamed to/i.test(result.stderr + result.stdout));
-    const renamed = await prisma.guest.findUnique({ where: { ownerId: guestId } });
+    check("D1: import succeeds (exit 0)", run.status.code === 0, `exit ${run.status.code}`);
+    check("D2: rename warning printed", /renamed to/i.test(run.status.out));
+    const renamed = await prisma.guest.findUnique({ where: { ownerId: T.renameGuest } });
     check(
-      "C3: guest renamed, identity preserved",
-      renamed?.guestName === `${anchorGuest.guestName}-imported-1`
+      "D3: import guest renamed with its own credentials",
+      renamed?.guestName === "conflict-suite-original-imported-1" && renamed?.credentialHashes[0] === HASH_C
     );
-    const probe = await prisma.question.findUnique({ where: { id: 502 } });
-    check("C4: probe question keeps the renamed owner", probe?.ownerId === guestId);
-    const anchorAfter = await prisma.guest.findUnique({ where: { ownerId: anchorGuest.ownerId } });
-    check("C5: anchor guest untouched (no merge)", anchorAfter?.guestName === anchorGuest.guestName);
-    // cleanup
-    await prisma.question.deleteMany({ where: { id: 502 } });
-    await prisma.guest.deleteMany({ where: { ownerId: guestId } });
+    const probe = await prisma.question.findUnique({ where: { id: T.renameQuestion } });
+    check("D4: probe question keeps the renamed owner", probe?.ownerId === T.renameGuest);
+    const original = await prisma.guest.findUnique({ where: { ownerId: T.guest } });
+    check("D5: original fixture guest untouched (no merge)", original?.credentialHashes[0] === HASH_A);
+    created.guestIds.push(T.renameGuest);
+    created.questionIds.push(T.renameQuestion);
   }
 
-  // ---- Case D: missing owner -> fail loudly ----
+  // ---- E. missing owner -> fail loudly ----
   {
-    const dir = writeCase("missing-owner", {
+    const baseline = await counts();
+    const run = writeCase("missing-owner", {
       "qa.json": [
         {
-          id: 503,
+          id: T.orphanQuestion,
           ownerId: 777777,
           title: "Orphan probe",
           details: "probe",
@@ -237,46 +293,65 @@ try {
         },
       ],
     });
-    const result = runImporter(dir);
-    check("D1: import aborts (exit 1)", result.status === 1, `exit ${result.status}`);
-    check(
-      "D2: message names the missing owner",
-      /references guest/i.test(result.stderr + result.stdout)
-    );
-    const after = await counts();
-    check("D3: nothing written", sameCounts(before, after));
+    check("E1: import aborts (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
+    check("E2: message names the missing owner", /references guest/i.test(run.status.out));
+    check("E3: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
   }
 
-  // ---- Case E: valid dataset reruns skip everything ----
+  // ---- F. rerun with credential overlap -> same visitor, all skipped ----
   {
-    const dir = writeCase("rerun", {
+    const baseline = await counts();
+    const run = writeCase("rerun-verified", {
       "guests.json": [
         {
-          ownerId: anchorGuest.ownerId,
-          guestName: anchorGuest.guestName,
-          credentialHashes: [],
+          ownerId: T.guest,
+          guestName: "conflict-suite-original",
+          credentialHashes: [HASH_A],
         },
       ],
       "qa.json": [
         {
-          id: anchorQuestion.id,
-          ownerId: 0,
-          title: anchorQuestion.title,
-          details: anchorQuestion.details,
-          topic: anchorQuestion.topic,
-          createdAt: anchorQuestion.createdAt,
+          id: T.question,
+          ownerId: T.guest,
+          title: "Conflict suite question",
+          details: "Original details from the conflict suite.",
+          topic: "suite",
+          createdAt: "2026-12-08T00:00:00.000Z",
           answers: [],
         },
       ],
     });
-    const result = runImporter(dir);
-    check("E1: rerun exits 0", result.status === 0, `exit ${result.status}`);
-    const after = await counts();
-    check("E2: nothing written on rerun", sameCounts(before, after));
+    check("F1: rerun exits 0", run.status.code === 0, `exit ${run.status.code}`);
+    check("F2: nothing written on rerun", JSON.stringify(await counts()) === JSON.stringify(baseline));
+  }
+
+  // ---- G. dry-run of a conflicting dataset aborts and writes nothing ----
+  {
+    const baseline = await counts();
+    const run = writeCase("dry-run-conflict", {
+      "guests.json": [
+        {
+          ownerId: T.guest,
+          guestName: "conflict-suite-original",
+          credentialHashes: [HASH_B],
+        },
+      ],
+    }, { dryRun: true });
+    check("G1: dry-run refuses unclear identity (exit 1)", run.status.code === 1, `exit ${run.status.code}`);
+    check("G2: nothing written by dry-run", JSON.stringify(await counts()) === JSON.stringify(baseline));
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed > 0 ? 1 : 0;
 } finally {
+  await cleanup();
+  const leftGuests = await prisma.guest.count({ where: { ownerId: { in: created.guestIds } } });
+  const leftQuestions = await prisma.question.count({ where: { id: { in: created.questionIds } } });
+  const leftAnswers = await prisma.answer.count({ where: { id: { in: created.answerIds } } });
+  if (leftGuests + leftQuestions + leftAnswers > 0) {
+    console.log(`WARN: cleanup incomplete (guests ${leftGuests}, questions ${leftQuestions}, answers ${leftAnswers})`);
+  } else {
+    console.log("cleanup: all suite-owned rows removed");
+  }
   await prisma.$disconnect();
 }
