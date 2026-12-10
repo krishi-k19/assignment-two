@@ -71,6 +71,11 @@ function prepareGuests(rawGuests) {
     if (!guest.guestName) {
       throw new Error(`Guest ${id} is missing guestName.`);
     }
+    validateGuestCredentials({
+      id,
+      guestName: String(guest.guestName),
+      credentialHashes: guest.credentialHashes,
+    });
     guests.push({
       id,
       guestName: String(guest.guestName),
@@ -132,6 +137,54 @@ function prepareQuestions(rawQuestions) {
   return { questions, answers };
 }
 
+// A credential hash is a sha256 hex digest — the recovery credential and
+// the qa_guest cookie credential are both stored this way. Malformed
+// entries make guest identity unverifiable, so the import refuses them.
+const CREDENTIAL_HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+function validateGuestCredentials(guest) {
+  if (guest.id === 0) {
+    return; // reserved curator identity — created on demand, no credentials
+  }
+  const hashes = guest.credentialHashes;
+  if (!Array.isArray(hashes) || hashes.length === 0) {
+    throw new Error(
+      `Guest ${guest.id} ("${guest.guestName}") has no recovery credentials — identity cannot be verified against the database. Import aborted.`
+    );
+  }
+  for (const hash of hashes) {
+    if (typeof hash !== "string" || !CREDENTIAL_HASH_PATTERN.test(hash)) {
+      throw new Error(
+        `Guest ${guest.id} ("${guest.guestName}") has a malformed credential hash (${JSON.stringify(hash)}) — expected a sha256 hex digest. Import aborted.`
+      );
+    }
+  }
+}
+
+// Same rules as lib/contactStore.js — a contact submission with a
+// malformed email is rejected by the API, so the import refuses it too.
+function isValidContactEmail(value) {
+  if (/\s/.test(value)) {
+    return false;
+  }
+  const parts = value.split("@");
+  if (parts.length !== 2) {
+    return false;
+  }
+  const [local, domain] = parts;
+  if (!local) {
+    return false;
+  }
+  const labels = domain.split(".");
+  if (labels.length < 2) {
+    return false;
+  }
+  return labels.every((label) => label.length > 0);
+}
+
+// Same rules as lib/projectStore.js — malformed links never render.
+const URL_PATTERN = /^https?:\/\/\S+\.\S+/i;
+
 function prepareContentRows(rows, label, { withDates = false } = {}) {
   const prepared = [];
   for (const row of rows) {
@@ -170,6 +223,31 @@ async function main() {
   const guestIds = new Set(guests.map((guest) => guest.id));
   const questionIds = new Set(questions.map((question) => question.id));
   const warnings = [];
+  const invalidContactIds = new Set();
+  const invalidProjectIds = new Set();
+  for (const contact of contacts) {
+    if (
+      typeof contact.email !== "string" ||
+      !isValidContactEmail(contact.email.trim())
+    ) {
+      invalidContactIds.add(contact.id);
+      warnings.push(
+        `Contact ${contact.id} skipped: email ${JSON.stringify(contact.email)} is not a valid email address.`
+      );
+    }
+  }
+  for (const project of projects) {
+    for (const field of ["repo", "demo"]) {
+      const value = project[field];
+      if (value && (typeof value !== "string" || !URL_PATTERN.test(String(value).trim()))) {
+        invalidProjectIds.add(project.id);
+        warnings.push(
+          `Project ${project.id} skipped: ${field} link ${JSON.stringify(value)} is not a valid http(s) URL.`
+        );
+        break;
+      }
+    }
+  }
   const counts = {};
   for (const label of ["Guest", "Question", "Answer", "Project", "BlogPost", "Contact"]) {
     counts[label] = { inserted: 0, skipped: 0 };
@@ -357,12 +435,17 @@ async function main() {
     }
 
     // ---- 4. Slug-keyed content and contacts ----
-    for (const [rows, model, label] of [
-      [projects, "project", "Project"],
-      [posts, "blogPost", "BlogPost"],
-      [contacts, "contactSubmission", "Contact"],
+    for (const [rows, model, label, invalidIds] of [
+      [projects, "project", "Project", invalidProjectIds],
+      [posts, "blogPost", "BlogPost", new Set()],
+      [contacts, "contactSubmission", "Contact", invalidContactIds],
     ]) {
       for (const row of rows) {
+        if (invalidIds.has(row.id)) {
+          // Malformed link/email — already warned during pre-validation.
+          counts[label].skipped += 1;
+          continue;
+        }
         if (await db[model].findUnique({ where: { id: row.id } })) {
           counts[label].skipped += 1;
           continue;

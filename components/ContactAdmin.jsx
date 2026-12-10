@@ -142,6 +142,10 @@ export default function ContactAdmin() {
         setListError(body.error ?? "Could not delete the submission.");
         return;
       }
+      // Never leave an inline editor pointed at a deleted row.
+      if (editing === submission.id) {
+        closeEdit();
+      }
       await refreshSubmissions();
     } catch {
       setListError("Network error. Could not delete the submission.");

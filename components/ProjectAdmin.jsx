@@ -173,6 +173,10 @@ export default function ProjectAdmin() {
         setListError(body.error ?? "Could not delete the project.");
         return;
       }
+      // Never leave a draft editor pointed at a deleted row.
+      if (editor?.mode === "edit" && editor.id === project.id) {
+        closeEditor();
+      }
       await refreshProjects();
     } catch {
       setListError("Network error. Could not delete the project.");
@@ -195,13 +199,19 @@ export default function ProjectAdmin() {
   if (editor) {
     const isEdit = editor.mode === "edit";
     return (
-      <form
-        onSubmit={handleSave}
-        className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-6 dark:border-zinc-800"
-      >
-        <h2 className="text-lg font-semibold">
-          {isEdit ? "Edit project" : "New project"}
-        </h2>
+      <>
+        {listError && (
+          <div className={dangerPanelClass}>
+            <p>{listError}</p>
+          </div>
+        )}
+        <form
+          onSubmit={handleSave}
+          className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-6 dark:border-zinc-800"
+        >
+          <h2 className="text-lg font-semibold">
+            {isEdit ? "Edit project" : "New project"}
+          </h2>
         <div className="flex flex-col gap-1">
           <label htmlFor="project-title" className={labelClass}>
             Title
@@ -328,7 +338,8 @@ export default function ProjectAdmin() {
             Cancel
           </button>
         </div>
-      </form>
+        </form>
+      </>
     );
   }
 

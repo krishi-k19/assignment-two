@@ -10,7 +10,8 @@ Docker Compose — see "Database & Docker" below.
 
 ## Local setup
 
-Prerequisites: Node.js (18+; developed on Node 26) and npm. On Windows
+Prerequisites: **Node.js 20.9 or newer** (enforced via `engines` in
+`package.json`; developed on Node 26) and npm. On Windows
 PowerShell use `npm.cmd` (plain `npm` can be blocked by the execution
 policy).
 

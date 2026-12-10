@@ -204,6 +204,10 @@ export default function BlogAdmin() {
         setListError(body.error ?? "Could not delete the post.");
         return;
       }
+      // Never leave a draft editor pointed at a deleted row.
+      if (editor?.mode === "edit" && editor.id === post.id) {
+        closeEditor();
+      }
       await refreshPosts();
     } catch {
       setListError("Network error. Could not delete the post.");
@@ -226,13 +230,19 @@ export default function BlogAdmin() {
   if (editor) {
     const isEdit = editor.mode === "edit";
     return (
-      <form
-        onSubmit={handleSave}
-        className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-6 dark:border-zinc-800"
-      >
-        <h2 className="text-lg font-semibold">
-          {isEdit ? "Edit post" : "New post"}
-        </h2>
+      <>
+        {listError && (
+          <div className={dangerPanelClass}>
+            <p>{listError}</p>
+          </div>
+        )}
+        <form
+          onSubmit={handleSave}
+          className="flex flex-col gap-4 rounded-lg border border-zinc-200 p-6 dark:border-zinc-800"
+        >
+          <h2 className="text-lg font-semibold">
+            {isEdit ? "Edit post" : "New post"}
+          </h2>
         <div className="flex flex-col gap-1">
           <label htmlFor="blog-title" className={labelClass}>
             Title
@@ -340,7 +350,8 @@ export default function BlogAdmin() {
             Cancel
           </button>
         </div>
-      </form>
+        </form>
+      </>
     );
   }
 

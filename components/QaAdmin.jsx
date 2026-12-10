@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import QuestionOwnerActions from "./QuestionOwnerActions";
 import AnswerCard from "./AnswerCard";
 import AnswerOwnerActions from "./AnswerOwnerActions";
@@ -20,6 +20,9 @@ export default function QaAdmin() {
   const [expandedId, setExpandedId] = useState(null);
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  // Guards against a slow response for question A landing after question
+  // B was expanded — stale responses must never populate the detail panel.
+  const detailRequestRef = useRef(0);
 
   const fetchQuestions = useCallback(async () => {
     const response = await fetch("/api/questions", { cache: "no-store" });
@@ -60,6 +63,7 @@ export default function QaAdmin() {
   }, [fetchQuestions]);
 
   const loadDetail = useCallback(async (id) => {
+    const token = ++detailRequestRef.current;
     setDetailLoading(true);
     try {
       const response = await fetch(`/api/questions/${id}`, { cache: "no-store" });
@@ -67,12 +71,20 @@ export default function QaAdmin() {
       if (!response.ok) {
         throw new Error(body.error ?? "Could not load the question.");
       }
+      if (token !== detailRequestRef.current) {
+        return;
+      }
       setDetail(body.question);
     } catch (error) {
+      if (token !== detailRequestRef.current) {
+        return;
+      }
       setListError(error?.message || "Network error. Could not load the question.");
       setDetail(null);
     } finally {
-      setDetailLoading(false);
+      if (token === detailRequestRef.current) {
+        setDetailLoading(false);
+      }
     }
   }, []);
 

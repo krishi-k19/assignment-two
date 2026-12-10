@@ -112,16 +112,61 @@ const counts = async () => ({
 });
 
 // ---- fixtures owned (and cleaned up) by this suite ----
+// Every fixture row carries a recognizable signature. Cleanup only
+// deletes rows whose id is in the suite range AND whose content matches
+// the signature — pre-existing data is never deleted, even if a foreign
+// row somehow landed in the range.
 const created = { guestIds: [], questionIds: [], answerIds: [] };
+const SUITE_GUEST_PREFIX = "conflict-suite-";
 const cleanup = async () => {
-  // The 8000-8099 range belongs to this suite — remove leftovers from a
-  // crashed previous run as well as this run's rows. Nothing else.
   const guestIds = [...new Set([T.guest, T.renameGuest, ...created.guestIds])];
-  const questionIds = [...new Set([T.question, T.renameQuestion, T.orphanQuestion, 8010, 8011, ...created.questionIds])];
+  const questionIds = [
+    ...new Set([T.question, T.renameQuestion, T.orphanQuestion, 8010, ...created.questionIds]),
+  ];
   const answerIds = [...new Set([T.answer, 8011, ...created.answerIds])];
-  await prisma.answer.deleteMany({ where: { id: { in: answerIds } } });
-  await prisma.question.deleteMany({ where: { id: { in: questionIds } } });
-  await prisma.guest.deleteMany({ where: { ownerId: { in: guestIds } } });
+  // Fetch then filter by signature before deleting anything.
+  const guestRows = await prisma.guest.findMany({
+    where: { ownerId: { in: guestIds }, guestName: { startsWith: SUITE_GUEST_PREFIX } },
+    select: { ownerId: true },
+  });
+  const questionRows = await prisma.question.findMany({
+    where: { id: { in: questionIds }, OR: [
+      { title: { startsWith: "Conflict suite" } },
+      { title: { startsWith: "Rename probe" } },
+      { title: { startsWith: "Orphan probe" } },
+      { title: { startsWith: "Imposter probe" } },
+      { details: "probe" },
+    ] },
+    select: { id: true },
+  });
+  const answerRows = await prisma.answer.findMany({
+    where: { id: { in: answerIds }, OR: [
+      { details: { startsWith: "Original answer from the conflict suite" } },
+      { details: { startsWith: "Probe answer" } },
+      { details: "probe" },
+    ] },
+    select: { id: true },
+  });
+  if (answerRows.length > 0) {
+    await prisma.answer.deleteMany({
+      where: { id: { in: answerRows.map((row) => row.id) } },
+    });
+  }
+  if (questionRows.length > 0) {
+    await prisma.question.deleteMany({
+      where: { id: { in: questionRows.map((row) => row.id) } },
+    });
+  }
+  if (guestRows.length > 0) {
+    await prisma.guest.deleteMany({
+      where: { ownerId: { in: guestRows.map((row) => row.ownerId) } },
+    });
+  }
+  return {
+    guests: guestRows.length,
+    questions: questionRows.length,
+    answers: answerRows.length,
+  };
 };
 
 try {
@@ -341,17 +386,84 @@ try {
     check("G2: nothing written by dry-run", JSON.stringify(await counts()) === JSON.stringify(baseline));
   }
 
+  // ---- H. missing or malformed recovery credentials abort ----
+  {
+    const baseline = await counts();
+    const noCreds = writeCase("guest-no-credentials", {
+      "guests.json": [
+        {
+          ownerId: 8020,
+          guestName: "conflict-suite-nocreds",
+          credentialHashes: [],
+        },
+      ],
+    });
+    check("H1: guest without credentials aborts (exit 1)", noCreds.status.code === 1, `exit ${noCreds.status.code}`);
+    check(
+      "H2: message names the missing recovery credentials",
+      /no recovery credentials/i.test(noCreds.status.out)
+    );
+    const malformed = writeCase("guest-malformed-credentials", {
+      "guests.json": [
+        {
+          ownerId: 8021,
+          guestName: "conflict-suite-malformed",
+          credentialHashes: ["not-a-hash"],
+        },
+      ],
+    });
+    check("H3: malformed credential hash aborts (exit 1)", malformed.status.code === 1, `exit ${malformed.status.code}`);
+    check(
+      "H4: message names the malformed hash",
+      /malformed credential hash/i.test(malformed.status.out)
+    );
+    const guest = await prisma.guest.findUnique({ where: { ownerId: 8020 } });
+    check("H5: credential-less guest not created", guest === null);
+    check("H6: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
+  }
+
+  // ---- I. malformed emails and links refuse their row, import continues ----
+  {
+    const baseline = await counts();
+    const run = writeCase("malformed-values", {
+      "projects.json": [
+        {
+          id: 8030,
+          slug: "conflict-suite-bad-link",
+          title: "Conflict suite bad link",
+          tagline: "probe",
+          description: "probe",
+          tech: [],
+          repo: "not a url",
+          demo: "https://example.com/demo",
+        },
+      ],
+      "contact-submissions.json": [
+        {
+          id: 8031,
+          name: "Conflict Suite",
+          email: "not-an-email",
+          message: "probe",
+          submittedAt: "2026-12-08T00:00:00.000Z",
+        },
+      ],
+    });
+    check("I1: import completes with warnings (exit 0)", run.status.code === 0, `exit ${run.status.code}`);
+    check("I2: warns about the malformed link", /not a valid http\(s\) URL/i.test(run.status.out));
+    check("I3: warns about the malformed email", /not a valid email address/i.test(run.status.out));
+    const project = await prisma.project.findUnique({ where: { id: 8030 } });
+    check("I4: malformed-link project not created", project === null);
+    const contact = await prisma.contactSubmission.findUnique({ where: { id: 8031 } });
+    check("I5: malformed-email contact not created", contact === null);
+    check("I6: nothing written", JSON.stringify(await counts()) === JSON.stringify(baseline));
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exitCode = failed > 0 ? 1 : 0;
 } finally {
-  await cleanup();
-  const leftGuests = await prisma.guest.count({ where: { ownerId: { in: created.guestIds } } });
-  const leftQuestions = await prisma.question.count({ where: { id: { in: created.questionIds } } });
-  const leftAnswers = await prisma.answer.count({ where: { id: { in: created.answerIds } } });
-  if (leftGuests + leftQuestions + leftAnswers > 0) {
-    console.log(`WARN: cleanup incomplete (guests ${leftGuests}, questions ${leftQuestions}, answers ${leftAnswers})`);
-  } else {
-    console.log("cleanup: all suite-owned rows removed");
-  }
+  const removed = await cleanup();
+  console.log(
+    `cleanup: removed ${removed.guests} suite-owned guest(s), ${removed.questions} question(s), ${removed.answers} answer(s) — no other rows touched`
+  );
   await prisma.$disconnect();
 }

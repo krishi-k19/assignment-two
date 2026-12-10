@@ -156,6 +156,23 @@ async function main() {
     check("concurrent same-slug posts all succeed", races.every((r) => r.status === 201), races.map((r) => r.status).join(","));
     check("concurrent same-slug posts get distinct slugs", new Set(raceRows.map((r) => r.slug)).size === RACE, raceRows.map((r) => r.slug).join(","));
     check("no duplicate slugs in DB", raceRows.length === RACE, String(raceRows.length));
+    check(
+      "race slugs stay within 80 characters",
+      raceRows.every((r) => r.slug.length <= 80),
+      raceRows.map((r) => `${r.slug}(${r.slug.length})`).join(",")
+    );
+
+    const longTitle = `DB Flow ${"very-long-title-segment-".repeat(7)}`;
+    const longSlugPost = await call("/api/blogs", "POST", {
+      title: longTitle,
+      content: "Slug cap probe.",
+    }, { admin: true });
+    check(
+      "long-title slug capped at 80 characters",
+      longSlugPost.status === 201 && longSlugPost.json?.slug?.length <= 80,
+      `len ${longSlugPost.json?.slug?.length}`
+    );
+    await prisma.blogPost.delete({ where: { id: longSlugPost.json?.id } }).catch(() => {});
 
     const priv = await call("/api/blogs", "POST", {
       title: "DB Flow Private",
@@ -206,6 +223,38 @@ async function main() {
     const raceRows = await prisma.project.findMany({ where: { slug: { startsWith: "db-flow-race-project" } } });
     check("concurrent same-slug projects all succeed", races.every((r) => r.status === 201), races.map((r) => r.status).join(","));
     check("no duplicate project slugs in DB", raceRows.length === RACE && new Set(raceRows.map((r) => r.slug)).size === RACE, raceRows.map((r) => r.slug).join(","));
+    check(
+      "project race slugs stay within 80 characters",
+      raceRows.every((r) => r.slug.length <= 80),
+      raceRows.map((r) => `${r.slug}(${r.slug.length})`).join(",")
+    );
+
+    const projectCountBeforeBadLink = await prisma.project.count();
+    const badLink = await call("/api/projects", "POST", {
+      title: "DB Flow Bad Link",
+      tagline: "probe",
+      description: "Malformed link probe.",
+      repo: "not a url",
+      demo: "javascript:alert(1)",
+    }, { admin: true });
+    check(
+      "malformed project links -> 400 + DB untouched",
+      badLink.status === 400 && badLink.json?.errors?.repo && badLink.json?.errors?.demo && (await prisma.project.count()) === projectCountBeforeBadLink,
+      JSON.stringify(badLink.json)
+    );
+
+    const oversizedSlug = await call(`/api/projects/${created.json.id}`, "PUT", {
+      title: "DB Flow Project Edited",
+      tagline: "edited",
+      description: "Edited.",
+      tech: ["Probe"],
+      slug: "x".repeat(81),
+    }, { admin: true });
+    check(
+      "81-character slug -> 400",
+      oversizedSlug.status === 400 && oversizedSlug.json?.errors?.slug,
+      JSON.stringify(oversizedSlug.json)
+    );
 
     const updated = await call(`/api/projects/${created.json.id}`, "PUT", {
       title: "DB Flow Project Edited",
