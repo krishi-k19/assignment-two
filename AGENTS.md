@@ -77,8 +77,10 @@
   that already exists with different content is kept (admin edits win)
   and its new answers are NOT attached; conflicting slugs/names are
   renamed or skipped with a warning, never merged; sequence bumps via
-  `setval` NEVER move a counter backwards (GREATEST of max id and the
-  sequence's current position); one transaction; `--dry-run` writes
+  `setval` NEVER move a counter backwards (one atomic statement: GREATEST
+  of max id and the sequence's current position, under a brief
+  ACCESS EXCLUSIVE table lock so a concurrent post's nextval can't be
+  clobbered); one transaction; `--dry-run` writes
   nothing; `--dir` / `IMPORT_DIR` env for alternate sources (containers,
   conflict tests via `scripts/test-import-conflicts.mjs`).
 - `lib/contactStore.js` — contact validation + `ContactSubmission` CRUD.
@@ -124,6 +126,10 @@
 - `lib/draftStorage.js` + `components/useDraftForm.js` — debounced
   localStorage draft autosave/restore/discard used by `AskForm` and
   `AnswerForm` (keys `qa.draft.question`, `qa.draft.answer.<questionId>`).
+  Publishing passes the exact submitted payload to
+  `markPublished(submitted)`; `planPublish` (pure, unit-tested in
+  `scripts/test-draft-plan.mjs`) keeps text typed while the POST was in
+  flight — the form is only wiped when nothing newer was typed.
 - `app/api/questions/route.js` (GET public + POST guest; POST wraps
   guest-creation + question-insert in ONE `withTransactionRetry`
   transaction — a failed question never burns a guest), `app/api/questions/[id]/route.js`

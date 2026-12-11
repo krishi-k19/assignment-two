@@ -2,10 +2,13 @@
 /**
  * Import-conflict integration tests — fully self-contained.
  *
- * The suite creates its OWN fixtures (ids 8000-8099, below the seed id
- * range so the importer's setval never bumps a sequence) and deletes ONLY
- * the rows it created. Nothing from the real import or seed is touched,
- * reused, or renamed.
+ * The suite creates its OWN fixtures (suite ids 8000-8033 plus
+ * sequence-assigned decoy ids, below the seed id range) and deletes ONLY
+ * rows it created, proven by exact content — every setup and cleanup step
+ * protects pre-existing records: fixed-id leftovers are removed only on an
+ * exact match, mismatches ABORT the suite, and nothing is ever deleted by
+ * a name prefix. Nothing from the real import or seed is touched, reused,
+ * or renamed.
  *
  * Scenarios:
  *   A. Guest id, same name, no credential overlap -> import ABORTS
@@ -226,6 +229,28 @@ const removeFixtureLeftovers = async () => {
       );
     }
   }
+  // Decoys from a crashed previous run have sequence-assigned ids, so
+  // they are found by their EXACT full content — the only rows that
+  // match byte-for-byte are rows this suite created.
+  const DECOY_GUEST_NAME = "conflict-suite-DECOY-foreign";
+  const DECOY_HASH = "dead0000dead0000dead0000dead0000dead0000dead0000dead0000dead0000";
+  const staleDecoyGuests = await prisma.guest.findMany({
+    where: { guestName: DECOY_GUEST_NAME, credentialHashes: { equals: [DECOY_HASH] } },
+  });
+  for (const guest of staleDecoyGuests) {
+    const ownedQuestion = await prisma.question.findFirst({
+      where: {
+        ownerId: guest.ownerId,
+        title: "Foreign probe decoy row",
+        details: "probe",
+        topic: "probe",
+      },
+    });
+    if (ownedQuestion) {
+      await prisma.question.delete({ where: { id: ownedQuestion.id } });
+    }
+    await prisma.guest.delete({ where: { ownerId: guest.ownerId } });
+  }
 };
 
 const cleanup = async () => {
@@ -286,6 +311,13 @@ const cleanup = async () => {
   return removed;
 };
 
+// The decoy rows are created with sequence-assigned ids inside the try
+// block; the finally block needs their identity and its exact-match
+// removal, so both are hoisted here.
+let decoyGuest = null;
+let decoyQuestion = null;
+let removeDecoy = async () => {};
+
 try {
   await removeFixtureLeftovers(); // crashed previous run, if any (exact match only)
 
@@ -322,46 +354,83 @@ try {
 
   // A decoy that mimics "probe" content but was NOT created by this
   // suite's importer cases — cleanup must leave it completely alone.
-  await prisma.question.deleteMany({
-    where: { id: 8098, title: { startsWith: "Foreign probe decoy" } },
-  });
-  await prisma.guest.deleteMany({
-    where: { ownerId: 8099, guestName: { startsWith: "conflict-suite-DECOY" } },
-  });
-  await prisma.guest.create({
+  // The ids come from the sequences (never fixed ids like 8098/8099), so
+  // the suite cannot collide with or clobber a pre-existing record, and
+  // nothing here is ever removed by a name prefix — the decoy is deleted
+  // at the end by its captured id AND its exact full content.
+  decoyGuest = await prisma.guest.create({
     data: {
-      ownerId: 8099,
       guestName: "conflict-suite-DECOY-foreign",
       credentialHashes: ["dead0000dead0000dead0000dead0000dead0000dead0000dead0000dead0000"],
     },
   });
-  await prisma.question.create({
+  decoyQuestion = await prisma.question.create({
     data: {
-      id: 8098,
       title: "Foreign probe decoy row",
       details: "probe",
       topic: "probe",
-      ownerId: 8099,
+      ownerId: decoyGuest.ownerId,
     },
   });
-
-  // Position = the next id the Guest sequence will hand out.
-  const guestSeqNext = async () => {
-    const nameRows = await prisma.$queryRawUnsafe(
-      `SELECT pg_get_serial_sequence('"Guest"', 'ownerId') AS seq`
-    );
-    const seqName = nameRows[0]?.seq;
-    if (!seqName) {
-      return null;
+  removeDecoy = async () => {
+    // Exact-match removal: every field must still match what this suite
+    // created, or the row is left alone with a warning. The question is
+    // deleted before its owner guest (FK Restrict).
+    const question = await prisma.question.findUnique({ where: { id: decoyQuestion.id } });
+    if (
+      question &&
+      question.title === decoyQuestion.title &&
+      question.details === decoyQuestion.details &&
+      question.topic === decoyQuestion.topic &&
+      question.ownerId === decoyQuestion.ownerId
+    ) {
+      await prisma.question.delete({ where: { id: decoyQuestion.id } });
+    } else if (question) {
+      console.log(`WARN: decoy question ${decoyQuestion.id} changed since creation — left alone`);
     }
-    const state = await prisma.$queryRawUnsafe(
-      `SELECT last_value, is_called FROM ${seqName}`
-    );
-    const lastValue = Number(state[0]?.last_value ?? 1);
-    const isCalled = Boolean(state[0]?.is_called);
-    return isCalled ? lastValue + 1 : lastValue;
+    const guest = await prisma.guest.findUnique({ where: { ownerId: decoyGuest.ownerId } });
+    if (
+      guest &&
+      guest.guestName === decoyGuest.guestName &&
+      JSON.stringify([...guest.credentialHashes].sort()) ===
+        JSON.stringify([...decoyGuest.credentialHashes].sort())
+    ) {
+      await prisma.guest.delete({ where: { ownerId: decoyGuest.ownerId } });
+    } else if (guest) {
+      console.log(`WARN: decoy guest ${decoyGuest.ownerId} changed since creation — left alone`);
+    }
   };
-  const seqAtStart = await guestSeqNext();
+
+  // Position = the next id each sequence will hand out.
+  const SEQ_TABLES = [
+    ["Guest", "ownerId"],
+    ["Question", "id"],
+    ["Answer", "id"],
+    ["Project", "id"],
+    ["BlogPost", "id"],
+    ["ContactSubmission", "id"],
+  ];
+  const seqPositions = async () => {
+    const positions = {};
+    for (const [table, idColumn] of SEQ_TABLES) {
+      const nameRows = await prisma.$queryRawUnsafe(
+        `SELECT pg_get_serial_sequence('"${table}"', '${idColumn}') AS seq`
+      );
+      const seqName = nameRows[0]?.seq;
+      if (!seqName) {
+        positions[table] = null;
+        continue;
+      }
+      const state = await prisma.$queryRawUnsafe(
+        `SELECT last_value, is_called FROM ${seqName}`
+      );
+      const lastValue = Number(state[0]?.last_value ?? 1);
+      const isCalled = Boolean(state[0]?.is_called);
+      positions[table] = isCalled ? lastValue + 1 : lastValue;
+    }
+    return positions;
+  };
+  const seqAtStart = await seqPositions();
 
   const before = await counts();
 
@@ -688,17 +757,88 @@ try {
 
   // ---- J. cleanup safety: decoy "probe" rows and sequences survive ----
   {
-    const seqNow = await guestSeqNext();
+    const seqNow = await seqPositions();
+    let neverBackwards = true;
+    let neverBehindMax = true;
+    for (const [table, idColumn] of SEQ_TABLES) {
+      const start = seqAtStart[table];
+      const now = seqNow[table];
+      if (start === null || now === null) {
+        continue;
+      }
+      if (now < start) {
+        neverBackwards = false;
+      }
+      const maxRows = await prisma.$queryRawUnsafe(
+        `SELECT COALESCE(MAX("${idColumn}"), 0) AS max_id FROM "${table}"`
+      );
+      if (now <= Number(maxRows[0]?.max_id ?? 0)) {
+        neverBehindMax = false;
+      }
+    }
     check(
-      "J1: Guest sequence never moved backwards",
-      seqNow === null || seqNow >= (seqAtStart ?? 0),
-      `start ${seqAtStart} -> now ${seqNow}`
+      "J1: every id sequence never moved backwards across the suite",
+      neverBackwards,
+      JSON.stringify({ start: seqAtStart, now: seqNow })
     );
     check(
       "J2: Guest sequence advanced past every suite id",
-      seqNow === null || seqNow > Math.max(T.guest, T.renameGuest),
-      `next ${seqNow}`
+      seqNow.Guest === null || seqNow.Guest > Math.max(T.guest, T.renameGuest),
+      `next ${seqNow.Guest}`
     );
+    check(
+      "J3: every sequence sits past its table's max id (no id reuse)",
+      neverBehindMax,
+      JSON.stringify(seqNow)
+    );
+
+    // Direct verification of the bump statement's contract (same SQL as
+    // the importer/seed use): raise a stale counter past max id, and hold
+    // an ahead-of-max counter exactly where it is.
+    const nameRows = await prisma.$queryRawUnsafe(
+      `SELECT pg_get_serial_sequence('"Question"', 'id') AS seq`
+    );
+    const qSeq = nameRows[0]?.seq;
+    if (qSeq) {
+      const bumpSql = (target) =>
+        `SELECT setval('${qSeq}'::regclass, GREATEST(
+           (SELECT COALESCE(MAX("id"), 0) FROM "Question"),
+           (SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END FROM ${qSeq}),
+           1
+         ), true)`;
+      const readNext = async () => {
+        const state = await prisma.$queryRawUnsafe(
+          `SELECT last_value, is_called FROM ${qSeq}`
+        );
+        const lastValue = Number(state[0]?.last_value ?? 1);
+        return Boolean(state[0]?.is_called) ? lastValue + 1 : lastValue;
+      };
+      // Raise: counter forced behind max id must be bumped past it.
+      await prisma.$executeRawUnsafe(`SELECT setval('${qSeq}'::regclass, 5, true)`);
+      await prisma.$executeRawUnsafe(bumpSql());
+      const maxRows = await prisma.$queryRawUnsafe(
+        `SELECT COALESCE(MAX("id"), 0) AS max_id FROM "Question"`
+      );
+      const afterRaise = await readNext();
+      check(
+        "J4: bump raises a stale counter past the table's max id",
+        afterRaise > Number(maxRows[0]?.max_id ?? 0),
+        `next ${afterRaise}, max ${maxRows[0]?.max_id}`
+      );
+      // Hold: counter ahead of max id must not be lowered. setval(x, true)
+      // means x was consumed, so the next id is x+1 — compare positions.
+      const holdTarget = afterRaise + 7;
+      await prisma.$executeRawUnsafe(
+        `SELECT setval('${qSeq}'::regclass, ${holdTarget}, true)`
+      );
+      await prisma.$executeRawUnsafe(bumpSql());
+      const afterHold = await readNext();
+      check(
+        "J5: bump never lowers a counter that is ahead of max id",
+        afterHold === holdTarget + 1,
+        `expected ${holdTarget + 1}, got ${afterHold}`
+      );
+    }
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);
@@ -708,21 +848,18 @@ try {
   console.log(
     `cleanup: removed ${removed.guests} suite-owned guest(s), ${removed.questions} question(s), ${removed.answers} answer(s) — no other rows touched`
   );
-  const decoyGuest = await prisma.guest.findUnique({ where: { ownerId: 8099 } });
-  const decoyQuestion = await prisma.question.findUnique({ where: { id: 8098 } });
-  if (decoyGuest && decoyQuestion) {
+  const decoyGuestStill =
+    decoyGuest && (await prisma.guest.findUnique({ where: { ownerId: decoyGuest.ownerId } }));
+  const decoyQuestionStill =
+    decoyQuestion && (await prisma.question.findUnique({ where: { id: decoyQuestion.id } }));
+  if (decoyGuestStill && decoyQuestionStill) {
     console.log("cleanup safety: decoy foreign probe rows SURVIVED cleanup");
-  } else {
+  } else if (decoyGuest && decoyQuestion) {
     console.log("FAIL - cleanup deleted rows it did not create (decoy gone)");
     process.exitCode = 1;
   }
   // The decoy is suite-created too — remove it now that the safety check
-  // is done (signature-guarded, like every other cleanup).
-  await prisma.question.deleteMany({
-    where: { id: 8098, title: { startsWith: "Foreign probe decoy" } },
-  });
-  await prisma.guest.deleteMany({
-    where: { ownerId: 8099, guestName: { startsWith: "conflict-suite-DECOY" } },
-  });
+  // is done (exact content match, like every other cleanup).
+  await removeDecoy();
   await prisma.$disconnect();
 }

@@ -450,6 +450,130 @@ async function main() {
     check("sequence probe slug unique", Boolean(created.json?.slug), JSON.stringify(created.json));
     await prisma.project.delete({ where: { id: created.json.id } }).catch(() => {});
   }
+
+  console.log("--- posts racing an import's sequence bump ---");
+  {
+    // While an import runs (its final setval bumps every id sequence),
+    // posts keep arriving. A backwards counter move would surface as a
+    // duplicate-key storage error (500) on one of the posts; the import's
+    // bump statement + brief table lock make that impossible, and these
+    // rounds verify it live.
+    const { mkdtempSync, writeFileSync, rmSync } = await import("fs");
+    const { tmpdir } = await import("os");
+    const { spawn } = await import("child_process");
+    const { fileURLToPath } = await import("url");
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const seqPositions = async () => {
+      const tables = [
+        ["Guest", "ownerId"],
+        ["Question", "id"],
+        ["Answer", "id"],
+        ["Project", "id"],
+      ];
+      const positions = {};
+      for (const [table, idColumn] of tables) {
+        const nameRows = await prisma.$queryRawUnsafe(
+          `SELECT pg_get_serial_sequence('"${table}"', '${idColumn}') AS seq`
+        );
+        const seqName = nameRows[0]?.seq;
+        if (!seqName) continue;
+        const state = await prisma.$queryRawUnsafe(
+          `SELECT last_value, is_called FROM ${seqName}`
+        );
+        const lastValue = Number(state[0]?.last_value ?? 1);
+        positions[table] = Boolean(state[0]?.is_called) ? lastValue + 1 : lastValue;
+      }
+      return positions;
+    };
+
+    for (let round = 1; round <= 3; round++) {
+      const startPositions = await seqPositions();
+      const dir = mkdtempSync(path.join(tmpdir(), "db-flow-seq-race-"));
+      writeFileSync(
+        path.join(dir, "projects.json"),
+        JSON.stringify([
+          {
+            id: 80950,
+            slug: `db-flow-seq-race-${round}`,
+            title: `DB Flow Seq Race ${round}`,
+            tagline: "probe",
+            description: "Sequence bump race probe.",
+            tech: [],
+            repo: "https://example.com/db-flow-seq-race",
+            demo: "",
+          },
+        ], null, 2)
+      );
+      for (const file of ["guests.json", "qa.json", "blog-posts.json", "contact-submissions.json"]) {
+        writeFileSync(path.join(dir, file), "[]");
+      }
+      const child = spawn(
+        process.execPath,
+        [path.join(here, "import-json-to-db.mjs"), "--dir", dir],
+        { cwd: path.join(here, ".."), stdio: ["ignore", "pipe", "pipe"] }
+      );
+      let importOut = "";
+      child.stdout.on("data", (c) => { importOut += c; });
+      child.stderr.on("data", (c) => { importOut += c; });
+      const importDone = new Promise((resolve) => child.on("close", resolve));
+
+      const questionPosts = Array.from({ length: 8 }, (_, i) =>
+        call("/api/questions", "POST", {
+          title: `Seq race ${round}-${i}?`,
+          details: "Posted while an import was bumping the id sequences.",
+        })
+      );
+      const projectPosts = Array.from({ length: 4 }, (_, i) =>
+        call("/api/projects", "POST", {
+          title: `Seq race project ${round}-${i}`,
+          tagline: "probe",
+          description: "Posted while an import was bumping the id sequences.",
+        }, { admin: true })
+      );
+      const posts = await Promise.all([...questionPosts, ...projectPosts]);
+      const importCode = await importDone;
+
+      const badPosts = posts.filter((p) => p.status !== 201);
+      check(
+        `round ${round}: import completed (exit 0)`,
+        importCode === 0,
+        `exit ${importCode}: ${importOut.slice(0, 200)}`
+      );
+      check(
+        `round ${round}: every concurrent post succeeded (no id collision)`,
+        badPosts.length === 0,
+        JSON.stringify(badPosts.map((p) => p.status))
+      );
+      const endPositions = await seqPositions();
+      let neverBackwards = true;
+      for (const table of Object.keys(startPositions)) {
+        if ((endPositions[table] ?? 0) < (startPositions[table] ?? 0)) {
+          neverBackwards = false;
+        }
+      }
+      check(`round ${round}: no id counter moved backwards`, neverBackwards, JSON.stringify({ startPositions, endPositions }));
+
+      // Cleanup: only rows this round created (ids captured from the
+      // responses and the imported project's known id).
+      const createdQuestions = questionPosts
+        .map((p) => p.json?.id)
+        .filter((id) => Number.isInteger(id));
+      for (const id of createdQuestions) {
+        const row = await prisma.question.findUnique({ where: { id } });
+        if (!row) continue;
+        await prisma.answer.deleteMany({ where: { questionId: id } });
+        await prisma.question.delete({ where: { id } }).catch(() => {});
+        await prisma.guest.delete({ where: { ownerId: row.ownerId } }).catch(() => {});
+      }
+      for (const p of projectPosts) {
+        if (Number.isInteger(p.json?.id)) {
+          await prisma.project.delete({ where: { id: p.json.id } }).catch(() => {});
+        }
+      }
+      await prisma.project.delete({ where: { id: 80950 } }).catch(() => {});
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
 }
 
 main()

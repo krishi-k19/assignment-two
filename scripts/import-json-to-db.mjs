@@ -484,7 +484,12 @@ async function main() {
     // GREATEST includes the sequence's CURRENT position: if rows above the
     // remaining max were deleted, a plain max-id setval would move the
     // counter backwards and future inserts could reuse ids that are still
-    // referenced elsewhere. The counter never moves backwards.
+    // referenced elsewhere. The counter never moves backwards. The read
+    // of max(id), the read of the sequence position, and the setval all
+    // happen in ONE statement, and the brief ACCESS EXCLUSIVE lock keeps
+    // a concurrent post's nextval from landing between those reads and
+    // the setval — the counter can never land behind an id a poster just
+    // took while the import is running.
     if (!dryRun) {
       for (const table of ["Guest", "Question", "Answer", "Project", "BlogPost", "ContactSubmission"]) {
         const idColumn = table === "Guest" ? "ownerId" : "id";
@@ -495,19 +500,13 @@ async function main() {
         if (!seqName) {
           continue;
         }
-        const state = await db.$queryRawUnsafe(
-          `SELECT last_value, is_called FROM ${seqName}`
-        );
-        const lastValue = Number(state[0]?.last_value ?? 1);
-        const isCalled = Boolean(state[0]?.is_called);
-        const maxRows = await db.$queryRawUnsafe(
-          `SELECT COALESCE(MAX("${idColumn}"), 0) AS max_id FROM "${table}"`
-        );
-        const maxId = Number(maxRows[0]?.max_id ?? 0);
-        const current = isCalled ? lastValue : lastValue - 1;
-        const target = Math.max(maxId, current, 1);
+        await db.$executeRawUnsafe(`LOCK TABLE "${table}" IN ACCESS EXCLUSIVE MODE`);
         await db.$executeRawUnsafe(
-          `SELECT setval('${seqName}'::regclass, ${target}, true)`
+          `SELECT setval('${seqName}'::regclass, GREATEST(
+             (SELECT COALESCE(MAX("${idColumn}"), 0) FROM "${table}"),
+             (SELECT CASE WHEN is_called THEN last_value ELSE last_value - 1 END FROM ${seqName}),
+             1
+           ), true)`
         );
       }
     }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { clearDraft, loadDraft, saveDraft } from "@/lib/draftStorage";
+import { planPublish, clearDraft, loadDraft, saveDraft } from "@/lib/draftStorage";
 
 const AUTOSAVE_DELAY_MS = 500;
 
@@ -157,22 +157,47 @@ export function useDraftForm(draftKey, emptyValues) {
   }, []);
 
   const stopDraft = useCallback(
-    ({ resetForm }) => {
+    ({ resetForm, submittedValues = null }) => {
       publishedRef.current = true;
       if (timerRef.current) {
         clearTimeout(timerRef.current);
       }
-      const before = JSON.stringify(valuesRef.current);
+      const current = valuesRef.current;
+      const before = JSON.stringify(current);
       const removed = clearDraft(draftKey);
       if (removed) {
         failedClearJsonRef.current = null;
+        setClearFailed(false);
+        const keep =
+          resetForm && planPublish(current, submittedValues) === "keep";
+        if (keep) {
+          // The user kept typing while the post was in flight. Their
+          // newer text survives publishing: it stays in the form and is
+          // re-saved as the live draft (clearDraft just removed whatever
+          // was stored). Only the autosave flag flips back on.
+          publishedRef.current = false;
+          const ok = saveDraft(draftKey, {
+            ...current,
+            savedAt: new Date().toISOString(),
+          });
+          if (ok) {
+            lastSavedJsonRef.current = JSON.stringify(current);
+            setLastSaved(current);
+            setSavedAt(new Date());
+            setSaveFailed(false);
+          } else {
+            lastSavedJsonRef.current = JSON.stringify(emptyValuesRef.current);
+            setLastSaved({ ...emptyValuesRef.current });
+            setSaveFailed(true);
+          }
+          return removed;
+        }
         lastSavedJsonRef.current = JSON.stringify(emptyValuesRef.current);
         setLastSaved({ ...emptyValuesRef.current });
         setValues({ ...emptyValuesRef.current });
         setSavedAt(null);
         setSaveFailed(false);
         setRestored(false);
-        setClearFailed(false);
       } else {
         failedClearJsonRef.current = before;
         setClearFailed(true);
@@ -187,8 +212,8 @@ export function useDraftForm(draftKey, emptyValues) {
     return stopDraft({ resetForm: false });
   }, [stopDraft]);
 
-  const markPublished = useCallback(() => {
-    return stopDraft({ resetForm: true });
+  const markPublished = useCallback((submittedValues = null) => {
+    return stopDraft({ resetForm: true, submittedValues });
   }, [stopDraft]);
 
   const retryClearDraft = useCallback(() => {

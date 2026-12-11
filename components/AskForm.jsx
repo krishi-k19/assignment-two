@@ -44,19 +44,23 @@ export default function AskForm({ viewer }) {
     setStatus("submitting");
     setFieldErrors({});
     setFormError("");
+    // The exact payload being sent. If the user keeps typing while the
+    // request is in flight, markPublished keeps their newer text instead
+    // of wiping the form back to this snapshot.
+    const submitted = {
+      title: draft.values.title,
+      details: draft.values.details,
+      topic: draft.values.topic,
+    };
     try {
       const response = await fetch("/api/questions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: draft.values.title,
-          details: draft.values.details,
-          topic: draft.values.topic,
-        }),
+        body: JSON.stringify(submitted),
       });
       const body = await response.json();
       if (response.status === 201) {
-        draft.markPublished();
+        draft.markPublished(submitted);
         setStatus("idle");
         setIssued(
           body.recoveryCode

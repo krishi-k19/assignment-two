@@ -31,18 +31,21 @@ export default function AnswerForm({ questionId, viewer }) {
     setStatus("submitting");
     setFieldErrors({});
     setFormError("");
+    // The exact payload being sent. Text typed while the request is in
+    // flight is newer than this snapshot and must survive publishing.
+    const submitted = {
+      questionId,
+      details: draft.values.details,
+    };
     try {
       const response = await fetch("/api/answers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          questionId,
-          details: draft.values.details,
-        }),
+        body: JSON.stringify(submitted),
       });
       const body = await response.json();
       if (response.status === 201) {
-        draft.markPublished();
+        draft.markPublished({ details: submitted.details });
         setStatus("idle");
         setIssued(
           body.recoveryCode
