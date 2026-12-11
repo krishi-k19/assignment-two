@@ -20,6 +20,15 @@ npm.cmd install        # install dependencies
 npm.cmd run dev        # dev server → http://localhost:3000
 ```
 
+`npm install`/`npm ci` runs `prisma generate` via postinstall. On npm
+versions that block install scripts (npm warns about "install scripts not
+yet covered by allowScripts"), run the generation once manually:
+
+```powershell
+npx.cmd prisma generate   # required before build/dev if postinstall was skipped
+```
+
+
 Production mode:
 
 ```powershell

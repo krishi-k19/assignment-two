@@ -35,7 +35,9 @@
 ## Commands (Windows PowerShell)
 
 - Dev server: `npm.cmd run dev` → http://localhost:3000
-- Production build: `npm.cmd run build` (needs **no database**)
+- Production build: `npm.cmd run build` (needs **no database**; needs the
+  generated Prisma client — `postinstall` runs `prisma generate`, and if
+  npm blocks install scripts, run `npx.cmd prisma generate` once)
 - Lint: `npm.cmd run lint`
 - Start built app: `npm.cmd run start`
 - Database: `npm.cmd run db:up` / `db:down` (docker compose), `db:migrate`
