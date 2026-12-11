@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { fetchQuestionDetail } from "@/lib/qaPublic";
 import QuestionCard from "@/components/QuestionCard";
 import QuestionOwnerActions from "@/components/QuestionOwnerActions";
@@ -21,12 +22,18 @@ export async function generateMetadata({ params }) {
   try {
     const data = await fetchQuestionDetail(numericId);
     return { title: data?.question?.title ?? "Community Q&A" };
-  } catch {
+  } catch (error) {
+    // Prerender-abort rejections must reach React (see QuestionDetail).
+    if (error && typeof error.digest === "string") {
+      throw error;
+    }
     return { title: "Community Q&A" };
   }
 }
 
 async function QuestionDetail({ params }) {
+  // Dynamic opt-in OUTSIDE the try/catch — see app/questions/page.js.
+  await connection();
   const { id } = await params;
   const numericId = Number(id);
   if (!Number.isInteger(numericId) || numericId < 1) {
@@ -35,7 +42,10 @@ async function QuestionDetail({ params }) {
   let data;
   try {
     data = await fetchQuestionDetail(numericId);
-  } catch {
+  } catch (error) {
+    if (error && typeof error.digest === "string") {
+      throw error;
+    }
     return (
       <div className={dangerPanelClass}>
         <p>Could not load this question. Please try again later.</p>

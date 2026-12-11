@@ -1,0 +1,5 @@
+# Allow well-behaved crawlers everywhere; the admin areas are excluded
+# via authentication and noindex headers, not robots.txt.
+User-agent: *
+Allow: /
+Disallow: /admin

@@ -15,6 +15,10 @@ RUN npm ci
 FROM deps AS build
 WORKDIR /app
 COPY . .
+# public/ is tracked in git (robots.txt), but the runner stage copies it
+# unconditionally — make sure the directory exists even in a checkout
+# where it is empty or absent, or the COPY below would fail.
+RUN mkdir -p public
 ENV NEXT_TELEMETRY_DISABLED=1
 # next.config.mjs turns on output: "standalone" only when this is set, so
 # host-side `next build` / `next start` workflows stay unchanged.

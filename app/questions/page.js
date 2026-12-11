@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { fetchPublicQuestions } from "@/lib/qaPublic";
 import QuestionCard from "@/components/QuestionCard";
 import AskForm from "@/components/AskForm";
@@ -37,12 +38,20 @@ function buildTopicCounts(questions) {
 }
 
 async function QuestionList({ searchParams }) {
+  // Opts into dynamic rendering. During the prerender pass this rejects —
+  // that rejection is React's signal to leave the boundary out of the
+  // static shell, so it must happen OUTSIDE the try/catch below (and any
+  // digest-carrying rejection reaching the catch is rethrown).
+  await connection();
   const resolvedSearchParams = await searchParams;
   const selectedTopic = normalizeTopic(resolvedSearchParams?.topic);
   let data;
   try {
     data = await fetchPublicQuestions();
   } catch (error) {
+    if (error && typeof error.digest === "string") {
+      throw error;
+    }
     console.error("[questions page] load failed:", error);
     return (
       <div className={dangerPanelClass}>

@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { fetchPublicBlogPosts } from "@/lib/publicPosts";
 import { formatDate } from "@/lib/formatDate";
 import { clickableCardClass } from "@/components/ui";
@@ -31,10 +32,15 @@ function BlogCard({ post }) {
 }
 
 async function BlogList() {
+  // Dynamic opt-in OUTSIDE the try/catch — see app/questions/page.js.
+  await connection();
   let posts;
   try {
     posts = await fetchPublicBlogPosts();
-  } catch {
+  } catch (error) {
+    if (error && typeof error.digest === "string") {
+      throw error;
+    }
     return (
       <p className="text-sm text-zinc-600 dark:text-zinc-400">
         Could not load blog posts. Please try again later.

@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { connection } from "next/server";
 import { fetchProjects } from "@/lib/publicProjects";
 import ProjectCard from "@/components/ProjectCard";
 import { dangerPanelClass } from "@/components/ui";
@@ -8,10 +9,15 @@ export const metadata = {
 };
 
 async function ProjectList() {
+  // Dynamic opt-in OUTSIDE the try/catch — see app/questions/page.js.
+  await connection();
   let projects;
   try {
     projects = await fetchProjects();
-  } catch {
+  } catch (error) {
+    if (error && typeof error.digest === "string") {
+      throw error;
+    }
     return (
       <div className={dangerPanelClass}>
         <p>Could not load projects. Please try again later.</p>
