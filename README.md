@@ -82,13 +82,18 @@ see [Admin setup](#admin-setup) below for the credential file details.
 
      ```powershell
      docker compose exec db psql -U <POSTGRES_USER> -d assignment_two `
-       -c "SELECT id, title, topic FROM ""Question"" ORDER BY id DESC LIMIT 5;"
+       -c 'SELECT \"id\", \"title\", \"topic\", \"createdAt\" FROM \"Question\" ORDER BY \"id\" DESC LIMIT 5;'
      docker compose exec db psql -U <POSTGRES_USER> -d assignment_two `
-       -c "SELECT a.id, a.details, g.guest_name AS author FROM ""Answer"" a JOIN ""Guest"" g ON g.owner_id = a.owner_id ORDER BY a.id DESC;"
+       -c 'SELECT a.\"id\", a.\"details\", g.\"guestName\" AS author FROM \"Answer\" a JOIN \"Guest\" g ON g.\"ownerId\" = a.\"ownerId\" ORDER BY a.\"id\" DESC;'
      ```
 
-     Author names are never stored on questions/answers — every read joins
-     the owning `Guest` row, so the name always matches the owner.
+     The `\"` escaping is for Windows PowerShell, which strips plain inner
+     double quotes when handing arguments to native commands (in bash or
+     psql directly, quote the identifiers normally). Column names are the
+     Prisma schema field names (camelCase — Postgres folds unquoted
+     identifiers to lowercase, so they must be quoted). Author names are
+     never stored on questions/answers — every read joins the owning
+     `Guest` row, so the name always matches the owner.
 
 ## Local setup (details)
 

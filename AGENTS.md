@@ -115,9 +115,12 @@
   fetch runtime data through `lib/publicProjects.js` (`cache: "no-store"`).
 - `app/questions/page.js` + `app/questions/[id]/page.js` — community Q&A
   pages (same on-demand pattern); server components fetch through
-  `lib/qaPublic.js` (forwards the `qa_guest` cookie, `cache: "no-store"`)
-  and render pure display children (`QuestionCard`, `AnswerCard`) plus
-  client forms/actions.
+  `lib/qaPublic.js` (relays the `qa_guest` cookie AND admin credentials —
+  session cookie / `Authorization` header — via `lib/selfApi.js`, so a
+  signed-in admin gets moderation edit/delete on the public pages;
+  `cache: "no-store"`) and render pure display children (`QuestionCard`,
+  `AnswerCard`) plus client forms/actions. Blog/project pages relay NO
+  admin credentials (private posts must never reach `/blogs`).
 - `lib/qaStore.js` — Q&A validation + Prisma CRUD. `authorName` is NEVER
   stored — every read joins `owner.guestName`; `ownerId` is the ownership
   anchor.
