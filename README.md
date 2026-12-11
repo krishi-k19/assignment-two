@@ -8,17 +8,89 @@ plus a public blog that renders posts with dynamic per-post routes.
 **Part 3 (this branch) moves all records into PostgreSQL** via Prisma and
 Docker Compose — see "Database & Docker" below.
 
-## Local setup
+## Fresh setup (clean checkout)
 
 Prerequisites: **Node.js 20.9 or newer** (enforced via `engines` in
-`package.json`; developed on Node 26) and npm. On Windows
-PowerShell use `npm.cmd` (plain `npm` can be blocked by the execution
-policy).
+`package.json`; developed on Node 26), npm, and **Docker Desktop**
+(`docker compose version` works). On Windows PowerShell use `npm.cmd` /
+`npx.cmd` (plain `npm` can be blocked by the execution policy).
+
+### Path A — Docker Compose (database + app in one step)
 
 ```powershell
-npm.cmd install        # install dependencies
-npm.cmd run dev        # dev server → http://localhost:3000
+git clone https://github.com/krishi-k19/assignment-two.git
+cd assignment-two
+
+# 1. Environment (single source of credentials for db + app)
+Copy-Item .env.example .env
+#    edit .env: POSTGRES_USER, POSTGRES_PASSWORD, POSTGRES_DB,
+#               ADMIN_USERNAME, ADMIN_PASSWORD_HASH
+#    generate the hash: node scripts/hash-password.mjs "<your-password>"
+
+# 2. Build + start (the app container applies migrations automatically)
+$env:APP_PORT = "34567"          # any free host port (default 3000)
+docker compose up -d --build
+
+# 3. Demo content (idempotent — rerun-safe)
+npm.cmd install
+npx.cmd prisma generate          # only needed if npm blocked postinstall
+npm.cmd run db:seed              # demo rows (ids 9000+)
+npm.cmd run db:import-json       # real data from data/*.json (optional)
 ```
+
+Open `http://localhost:34567` — data lives in the named volume `pgdata`
+and survives `docker compose down` + `up`.
+
+### Path B — host-side development
+
+```powershell
+git clone https://github.com/krishi-k19/assignment-two.git
+cd assignment-two
+
+npm.cmd install                  # postinstall runs prisma generate
+npx.cmd prisma generate          # only if npm warned about blocked scripts
+
+Copy-Item .env.example .env      # then edit: Postgres + admin credentials
+npm.cmd run db:up                # start Postgres (127.0.0.1:5432)
+npm.cmd run db:migrate           # apply checked-in migrations
+npm.cmd run db:seed              # demo rows (optional)
+npm.cmd run db:import-json       # real data (optional)
+npm.cmd run dev                  # → http://localhost:3000
+```
+
+`.env.local` (git-ignored) overrides `.env` for host-side commands —
+see [Admin setup](#admin-setup) below for the credential file details.
+
+## Try it: ask, answer, and see the saved rows
+
+1. **Post a question** — open `http://localhost:<port>/questions`, write a
+   title + details, click **Post question**. The question appears at the
+   top of the list under a server-assigned guest name, and a **recovery
+   code notice** appears — save it: it is the only way to reclaim this
+   identity in another browser. A draft autosaves to localStorage while
+   you type; text typed while posting is never wiped.
+2. **Answer it** — open your question from the list (or use another
+   browser for a second visitor identity), write an answer under **Your
+   answer**, click **Post answer**. The answer shows under the question
+   with its own author name.
+3. **See the saved results:**
+   - UI: your edit/delete buttons appear only on YOUR question/answers
+     (ownership is checked server-side per request, not in the client).
+   - API: `curl http://localhost:<port>/api/questions` (list) and
+     `/api/questions/<id>` (detail with answers) return the exact rows.
+   - Database:
+
+     ```powershell
+     docker compose exec db psql -U <POSTGRES_USER> -d assignment_two `
+       -c "SELECT id, title, topic FROM ""Question"" ORDER BY id DESC LIMIT 5;"
+     docker compose exec db psql -U <POSTGRES_USER> -d assignment_two `
+       -c "SELECT a.id, a.details, g.guest_name AS author FROM ""Answer"" a JOIN ""Guest"" g ON g.owner_id = a.owner_id ORDER BY a.id DESC;"
+     ```
+
+     Author names are never stored on questions/answers — every read joins
+     the owning `Guest` row, so the name always matches the owner.
+
+## Local setup (details)
 
 `npm install`/`npm ci` runs `prisma generate` via postinstall. On npm
 versions that block install scripts (npm warns about "install scripts not
@@ -136,6 +208,17 @@ one-time import source and are **never baked into the image** (see
 
 ## Pages and routes
 
+Public pages read through the **same public APIs** the clients use —
+`/projects` and `/projects/[slug]` via `GET /api/projects`, `/blogs` and
+`/blogs/[slug]` via `GET /api/blogs`, `/questions` and `/questions/[id]`
+via `GET /api/questions` / `GET /api/questions/[id]` — instead of a
+second, page-only data path. Safety properties are preserved by
+construction: the server components relay only the visitor's own
+`qa_guest` cookie (so `canEdit` stays a server-computed ownership check
+per request) and never the admin session cookie (so private blog posts
+can never leak onto the public pages; admins manage them in
+`/admin/blogs`).
+
 | Route | What visitors see |
 |---|---|
 | `/` | Home — hero, intro, CTA buttons to Projects and Contact ([app/page.js](app/page.js)) |
@@ -146,6 +229,8 @@ one-time import source and are **never baked into the image** (see
 | `/contact-me-server-form` | Original graded contact form that posts to `/api/contact` ([app/contact-me-server-form/page.js](app/contact-me-server-form/page.js)) |
 | `/blogs` | Public list of published posts ([app/blogs/page.js](app/blogs/page.js)) |
 | `/blogs/[slug]` | Blog post detail; e.g. `/blogs/from-computer-science-to-business-analytics`, `/blogs/what-building-vulrank-taught-me` ([app/blogs/%5Bslug%5D/page.js](app/blogs/%5Bslug%5D/page.js)) |
+| `/questions` | Community Q&A: ask form, topic filter, question cards ([app/questions/page.js](app/questions/page.js)) |
+| `/questions/[id]` | Question detail with answers, owner edit/delete, answer form ([app/questions/%5Bid%5D/page.js](app/questions/%5Bid%5D/page.js)) |
 | `/admin/blogs` | Protected blog manager (list, create, edit, delete, publish/private) ([app/admin/blogs/page.js](app/admin/blogs/page.js)) |
 | `/admin/login` | Admin sign-in form ([app/admin/login/page.js](app/admin/login/page.js)) |
 
