@@ -10,6 +10,10 @@
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
+# The postinstall script runs `prisma generate`, so the schema must be
+# present before npm ci. (The full prisma/ dir — migrations + seed — is
+# copied later with the rest of the source.)
+COPY prisma/schema.prisma ./prisma/schema.prisma
 RUN npm ci
 
 FROM deps AS build
